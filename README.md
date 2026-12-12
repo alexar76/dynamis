@@ -147,7 +147,7 @@ openssl dgst -sha256 -verify ../release-public.pem -signature SHA256SUMS.sig SHA
 shasum -a 256 -c SHA256SUMS
 ```
 
-Keep the private release key off the relay. Publish the four agent binaries, `SHA256SUMS`, `SHA256SUMS.sig` and `server/dynamis_server/web/install.ps1` together under `downloads/`. The Nginx template serves the Windows installer and detached signature from that directory. Only include a desktop-panel archive built and checked for that release. A release-key rotation requires updated installers and distribution of the new public key through a trusted channel.
+Keep the private release key off the relay. Publish the four agent binaries, both installers, `SHA256SUMS` and `SHA256SUMS.sig` together under `downloads/`. The Nginx template serves the Windows installer and detached signature from that directory. Only include a desktop-panel archive built and checked for that release. A release-key rotation requires updated installers and distribution of the new public key through a trusted channel.
 
 Run `PYTHONPATH=server python -m pytest -q server/tests` after installing the server requirements, pytest and httpx. Run `go test -race ./...` and `go vet ./...` in `clients/agent`. For the desktop panel, run `flutter analyze` and `flutter test` in `clients/provider-app`. Check the signed downloads and send one short chat and one embedding through the staged relay before changing production.
 

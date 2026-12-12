@@ -118,7 +118,7 @@ func (a *agent) preloadOllama(ctx context.Context, model string) error {
 }
 
 func (a *agent) keepOllamaWarm(ctx context.Context, model string) {
-	client := &http.Client{Timeout: 4 * time.Second, CheckRedirect: httpc.CheckRedirect}
+	client := engineClient(4 * time.Second)
 	for ctx.Err() == nil {
 		next := 5 * time.Second
 		if attempted, err := a.warmOllamaIfIdle(ctx, client, model); attempted {

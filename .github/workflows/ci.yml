@@ -54,7 +54,7 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos  # stable Flutter adds deprecation infos (material.dart); errors and warnings stay fatal
       - run: flutter test
 
   docker:

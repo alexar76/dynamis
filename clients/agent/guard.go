@@ -9,9 +9,9 @@ package main
 //     run by the buyer on the buyer's side. A prompt cannot make this computer run code: the model only writes text.
 //   - Engines have their own admin APIs (pull, delete, load models; Ollama's /api/*, LM Studio's /api/v0/*). Only four
 //     OpenAI paths are reachable, and only with a rebuilt body.
-//   - Engine bugs in rarely used features (grammars, response schemas, images, logit bias) are out of reach: those
-//     fields are dropped; function definitions pass only in their plain shape, bounded in count and size. Sizes, counts, answer length and time are bounded, so one buyer cannot exhaust the GPU,
-//     the memory or the disk.
+//   - The guard drops grammars, response schemas, images and logit bias. Function definitions pass in plain form,
+//     bounded in count and size. Request sizes, concurrency and duration limit load. Allowed inference still exercises
+//     the engine and GPU driver.
 //   - Even the DYNAMIS server, if compromised, can only send requests the same way: the agent applies the same checks
 //     to every frame, whoever sends it.
 

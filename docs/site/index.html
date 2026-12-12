@@ -91,12 +91,7 @@ footer { border-top:1px solid var(--line); margin-top:50px; padding:22px 0 40px;
   -H 'Content-Type: application/json' \
   --data '{"messages":[{"role":"user","content":"Hello"}],"max_tokens":24}'</pre></div>
       <div class="card" id="share"><h3 data-t="share_h"></h3><p data-t="share_p"></p>
-<pre># Windows (PowerShell)
-irm https://dynamis.modelmarket.dev/install.ps1 | iex
-# Windows (cmd)
-powershell -NoProfile -Command "irm https://dynamis.modelmarket.dev/install.ps1 | iex"
-# macOS, Linux
-curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh</pre></div>
+<p><a href="https://dynamis.modelmarket.dev/share">Dynamis provider setup</a></p></div>
       <div class="card"><h3 data-t="relay_h"></h3><p data-t="relay_p"></p>
 <pre>git clone https://github.com/alexar76/dynamis
 cd dynamis && docker compose up -d --build</pre></div>

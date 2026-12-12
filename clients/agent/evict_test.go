@@ -13,17 +13,17 @@ func TestABuyerCannotMakeLMStudioLoadAModel(t *testing.T) {
 	}))
 	defer lm.Close()
 	a := &agent{engine: lm.URL, engineTag: "lmstudio", inflight: map[string]context.CancelFunc{}}
-	if !a.wouldLoad([]byte(`{"model":"big-27b"}`)) {
+	if !a.wouldLoadContext(context.Background(), []byte(`{"model":"big-27b"}`)) {
 		t.Error("a model that is not loaded must not be loaded for a buyer")
 	}
-	if a.wouldLoad([]byte(`{"model":"qwen"}`)) {
+	if a.wouldLoadContext(context.Background(), []byte(`{"model":"qwen"}`)) {
 		t.Error("the loaded model is served")
 	}
-	if !a.wouldLoad([]byte(`{"model":"unknown"}`)) {
+	if !a.wouldLoadContext(context.Background(), []byte(`{"model":"unknown"}`)) {
 		t.Error("an unknown model is not served")
 	}
 	a.engineTag = "ollama"
-	if a.wouldLoad([]byte(`{"model":"big-27b"}`)) {
+	if a.wouldLoadContext(context.Background(), []byte(`{"model":"big-27b"}`)) {
 		t.Error("Ollama schedules loads itself")
 	}
 }

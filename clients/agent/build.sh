@@ -11,13 +11,16 @@ build darwin amd64 "" dynamis-agent-darwin-amd64
 build linux amd64 "" dynamis-agent-linux-amd64
 build windows amd64 "-H=windowsgui" dynamis-agent-windows-amd64.exe
 
+# Include the bootstrap scripts so they can be verified before running them.
+cp ../../server/dynamis_server/web/install.ps1 ../../server/dynamis_server/web/install.sh "$dist/"
+
 # Only sign a panel zip explicitly provided for this release.
 if [ -n "${DYNAMIS_MACOS_PANEL_ZIP:-}" ]; then
   cp "$DYNAMIS_MACOS_PANEL_ZIP" "$dist/dynamis-provider-macos.zip"
 fi
 (
   cd "$dist"
-  set -- dynamis-agent-darwin-arm64 dynamis-agent-darwin-amd64 dynamis-agent-linux-amd64 dynamis-agent-windows-amd64.exe
+  set -- dynamis-agent-darwin-arm64 dynamis-agent-darwin-amd64 dynamis-agent-linux-amd64 dynamis-agent-windows-amd64.exe install.ps1 install.sh
   if [ -n "${DYNAMIS_MACOS_PANEL_ZIP:-}" ]; then set -- "$@" dynamis-provider-macos.zip; fi
   shasum -a 256 "$@" > SHA256SUMS
 )

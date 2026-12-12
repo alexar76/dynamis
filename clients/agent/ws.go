@@ -28,6 +28,7 @@ type wsConn struct {
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 const maxWSMessage = 2 << 20
+const maxWSHandshake = 64 << 10
 
 func wsDial(raw string) (*wsConn, error) {
 	u, err := url.Parse(raw)
@@ -69,7 +70,8 @@ func wsDial(raw string) (*wsConn, error) {
 		conn.Close()
 		return nil, err
 	}
-	r := bufio.NewReader(conn)
+	handshake := &io.LimitedReader{R: conn, N: maxWSHandshake}
+	r := bufio.NewReader(handshake)
 	resp, err := http.ReadResponse(r, nil)
 	if err != nil {
 		conn.Close()
@@ -84,6 +86,8 @@ func wsDial(raw string) (*wsConn, error) {
 		conn.Close()
 		return nil, errors.New("bad Sec-WebSocket-Accept")
 	}
+	// Keep any frames buffered with the response, but remove the handshake limit.
+	handshake.N = 1<<63 - 1
 	_ = conn.SetDeadline(time.Time{})
 	return &wsConn{conn: conn, r: r}, nil
 }

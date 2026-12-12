@@ -31,10 +31,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
-const version = "0.1.4"
+const version = "0.1.5"
+
+const maxConcurrent = 16
 
 type Config struct {
 	Server string `json:"server"`
@@ -75,7 +78,6 @@ type agent struct {
 	tokens       int
 	tokSec       float64
 	providerID   string
-	slots        chan struct{}
 	inflight     map[string]context.CancelFunc // rid -> stop the engine request when the buyer is gone
 	reasoning    map[string]bool               // models seen answering with hidden thinking (reasoning_content)
 	showCache    map[string]map[string]any     // Ollama /api/show facts per model
@@ -203,9 +205,33 @@ func appleBandwidth(name string) float64 {
 
 // ── engine ─────────────────────────────────────────────────────────────────
 
-var httpc = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-	return http.ErrUseLastResponse
-}}
+var engineTransport = &http.Transport{
+	DialContext: (&net.Dialer{
+		Timeout: 4 * time.Second,
+		Control: func(_, addr string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil || !net.ParseIP(host).IsLoopback() {
+				return errors.New("engine connections must stay on loopback")
+			}
+			return nil
+		},
+	}).DialContext,
+	MaxResponseHeaderBytes: 64 << 10,
+	IdleConnTimeout:        30 * time.Second,
+	TLSHandshakeTimeout:    4 * time.Second,
+}
+
+func engineClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: engineTransport,
+		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+var httpc = engineClient(0)
 
 func validateEngine(raw string) bool {
 	if raw == "" {
@@ -225,7 +251,7 @@ func findEngine(cfg Config) (string, string) {
 	if cfg.Engine != "" {
 		cands = append([]struct{ url, tag string }{{strings.TrimRight(cfg.Engine, "/"), "custom"}}, cands...)
 	}
-	c := &http.Client{Timeout: 3 * time.Second, CheckRedirect: httpc.CheckRedirect}
+	c := engineClient(3 * time.Second)
 	for _, e := range cands {
 		if r, err := c.Get(e.url + "/v1/models"); err == nil {
 			r.Body.Close()
@@ -238,8 +264,15 @@ func findEngine(cfg Config) (string, string) {
 }
 
 func (a *agent) models() []map[string]any {
-	c := &http.Client{Timeout: 5 * time.Second}
-	r, err := c.Get(a.engine + "/v1/models")
+	return a.modelsContext(context.Background())
+}
+
+func (a *agent) modelsContext(ctx context.Context) []map[string]any {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.engine+"/v1/models", nil)
+	if err != nil {
+		return nil
+	}
+	r, err := engineClient(5 * time.Second).Do(req)
 	if err != nil {
 		return nil
 	}
@@ -249,7 +282,7 @@ func (a *agent) models() []map[string]any {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil {
+	if r.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&body) != nil {
 		return nil
 	}
 	out := []map[string]any{}
@@ -321,6 +354,8 @@ func (a *agent) connectOnce() error {
 		return err
 	}
 	defer ws.Close()
+	connection, disconnect := context.WithCancel(context.Background())
+	defer disconnect()
 	raw, err := ws.ReadMessage()
 	if err != nil {
 		return err
@@ -375,9 +410,6 @@ func (a *agent) connectOnce() error {
 		if err != nil {
 			a.mu.Lock()
 			a.ws = nil
-			for _, stop := range a.inflight { // no answer can reach anyone now: free the GPU
-				stop()
-			}
 			a.mu.Unlock()
 			return err
 		}
@@ -387,7 +419,11 @@ func (a *agent) connectOnce() error {
 		}
 		switch m["type"] {
 		case "request":
-			go a.handle(m)
+			rid, _ := m["rid"].(string)
+			if rid == "" || len(rid) > 64 {
+				continue
+			}
+			a.startRequest(connection, rid, m, ws.WriteText)
 		case "cancel": // the buyer went away or the server gave up waiting
 			rid, _ := m["rid"].(string)
 			a.mu.Lock()
@@ -399,11 +435,40 @@ func (a *agent) connectOnce() error {
 	}
 }
 
+// Reserve request capacity before starting a goroutine or consulting the engine.
+func (a *agent) startRequest(connection context.Context, rid string, m frame, write func([]byte) error) {
+	send := func(f frame) error {
+		b, _ := json.Marshal(f)
+		return write(b)
+	}
+	a.mu.Lock()
+	if a.inflight[rid] != nil {
+		a.mu.Unlock()
+		return
+	}
+	if len(a.inflight) >= a.cfg.Concurrent {
+		a.mu.Unlock()
+		_ = send(frame{"type": "response", "rid": rid, "status": 429, "headers": map[string]string{"retry-after": "2"}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(connection, requestDeadline)
+	a.inflight[rid] = cancel
+	a.mu.Unlock()
+	go func() {
+		defer func() {
+			cancel()
+			a.mu.Lock()
+			delete(a.inflight, rid)
+			a.mu.Unlock()
+		}()
+		a.handle(ctx, rid, m, send)
+	}()
+}
+
 // Paths a buyer may reach. Everything else answers 404: the tunnel opens the model engine and nothing more.
 var allowed = map[string]bool{"/v1/models": true, "/v1/chat/completions": true, "/v1/completions": true, "/v1/embeddings": true}
 
-func (a *agent) handle(m frame) {
-	rid, _ := m["rid"].(string)
+func (a *agent) handle(ctx context.Context, rid string, m frame, send func(frame) error) {
 	method, _ := m["method"].(string)
 	path, _ := m["path"].(string)
 	plain := strings.SplitN(path, "?", 2)[0]
@@ -412,34 +477,43 @@ func (a *agent) handle(m frame) {
 		pilot := !a.pilotOff
 		a.mu.Unlock()
 		doc, _ := json.Marshal(map[string]any{"name": publicName(a.providerID), "provider": a.providerID, "agent": "dynamis-agent/" + version,
-			"endpoints": []string{"/v1/models", "/v1/chat/completions", "/v1/embeddings"}, "models": a.models(), "pilot": pilot,
+			"endpoints": []string{"/v1/models", "/v1/chat/completions", "/v1/embeddings"}, "models": a.modelsContext(ctx), "pilot": pilot,
 			"note": "The provider sees the contents of inference requests."})
-		_ = a.send(frame{"type": "response", "rid": rid, "status": 200, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(doc)})
+		_ = send(frame{"type": "response", "rid": rid, "status": 200, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(doc)})
 		return
 	}
 	a.mu.Lock()
 	closed := a.paused || !a.cfg.Schedule.open(time.Now())
 	a.mu.Unlock()
 	if closed {
-		_ = a.send(frame{"type": "response", "rid": rid, "status": 503, "headers": map[string]string{"content-type": "application/json", "retry-after": "600"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"paused","detail":"the owner has paused this provider or it is outside its working hours"}`))})
+		_ = send(frame{"type": "response", "rid": rid, "status": 503, "headers": map[string]string{"content-type": "application/json", "retry-after": "600"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"paused","detail":"the owner has paused this provider or it is outside its working hours"}`))})
 		return
 	}
 	if !allowed[plain] || (plain == "/v1/models" && method != "GET") || (plain != "/v1/models" && method != "POST") {
-		_ = a.send(frame{"type": "response", "rid": rid, "status": 404, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"not_found"}`))})
+		_ = send(frame{"type": "response", "rid": rid, "status": 404, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"not_found"}`))})
 		return
 	}
-	body, _ := base64.StdEncoding.DecodeString(fmt.Sprint(m["body"]))
+	encoded, _ := m["body"].(string)
+	if len(encoded) > base64.StdEncoding.EncodedLen(maxBodyBytes) {
+		_ = send(frame{"type": "response", "rid": rid, "status": 413})
+		return
+	}
+	body, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(body) > maxBodyBytes {
+		_ = send(frame{"type": "response", "rid": rid, "status": 400})
+		return
+	}
 	if method == "POST" {
-		checked, reason := a.checkBody(plain, body)
+		checked, reason := a.checkBodyContext(ctx, plain, body)
 		if reason != "" {
 			msg, _ := json.Marshal(map[string]string{"error": "refused", "detail": reason})
-			_ = a.send(frame{"type": "response", "rid": rid, "status": 400, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(msg)})
+			_ = send(frame{"type": "response", "rid": rid, "status": 400, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(msg)})
 			return
 		}
 		body = checked
 	}
-	if method == "POST" && a.wouldLoad(body) {
-		_ = a.send(frame{"type": "response", "rid": rid, "status": 503, "headers": map[string]string{"content-type": "application/json", "retry-after": "60"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"model_not_loaded","detail":"this provider serves only the models its owner has loaded; this one is not loaded now"}`))})
+	if method == "POST" && a.wouldLoadContext(ctx, body) {
+		_ = send(frame{"type": "response", "rid": rid, "status": 503, "headers": map[string]string{"content-type": "application/json", "retry-after": "60"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"model_not_loaded","detail":"this provider serves only the models its owner has loaded; this one is not loaded now"}`))})
 		return
 	}
 	var mreq struct{ Model string }
@@ -451,7 +525,7 @@ func (a *agent) handle(m frame) {
 	if ok, freeIn := a.admit(rid, mreq.Model, expect); !ok {
 		busy, _ := json.Marshal(map[string]any{"error": "busy", "freeInSec": freeIn, "load": a.load(),
 			"detail": "every slot this request may use is taken; retry after freeInSec"})
-		_ = a.send(frame{"type": "response", "rid": rid, "status": 429, "headers": map[string]string{"content-type": "application/json", "retry-after": fmt.Sprint(int(freeIn))}, "body": base64.StdEncoding.EncodeToString(busy)})
+		_ = send(frame{"type": "response", "rid": rid, "status": 429, "headers": map[string]string{"content-type": "application/json", "retry-after": fmt.Sprint(int(freeIn))}, "body": base64.StdEncoding.EncodeToString(busy)})
 		return
 	}
 	a.sendLoad()
@@ -459,55 +533,45 @@ func (a *agent) handle(m frame) {
 		a.release(rid)
 		a.sendLoad()
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), requestDeadline)
-	defer cancel()
-	a.mu.Lock()
-	a.inflight[rid] = cancel
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		delete(a.inflight, rid)
-		a.mu.Unlock()
-	}()
 	req, err := http.NewRequestWithContext(ctx, method, a.engine+plain, bytes.NewReader(body))
 	if err != nil {
-		_ = a.send(frame{"type": "error", "rid": rid, "error": "invalid engine URL"})
+		_ = send(frame{"type": "error", "rid": rid, "error": "invalid engine URL"})
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	start := time.Now()
 	resp, err := httpc.Do(req)
 	if err != nil {
-		_ = a.send(frame{"type": "error", "rid": rid, "error": "the local engine did not answer"})
+		_ = send(frame{"type": "error", "rid": rid, "error": "the local engine did not answer"})
 		return
 	}
 	defer resp.Body.Close()
 	headers := map[string]string{"content-type": resp.Header.Get("Content-Type"), "x-dynamis-provider": a.providerID}
-	_ = a.send(frame{"type": "head", "rid": rid, "status": resp.StatusCode, "headers": headers})
+	_ = send(frame{"type": "head", "rid": rid, "status": resp.StatusCode, "headers": headers})
 	buf := make([]byte, 16*1024)
 	var all []byte
 	relayed := 0
 	for {
 		n, err := resp.Body.Read(buf)
 		if relayed += n; relayed > maxAnswerBytes {
-			_ = a.send(frame{"type": "error", "rid": rid, "error": "engine response too large"})
+			_ = send(frame{"type": "error", "rid": rid, "error": "engine response too large"})
 			return
 		}
 		if n > 0 {
 			if len(all) < 1<<20 {
 				all = append(all, buf[:n]...)
 			}
-			_ = a.send(frame{"type": "chunk", "rid": rid, "data": base64.StdEncoding.EncodeToString(buf[:n])})
+			_ = send(frame{"type": "chunk", "rid": rid, "data": base64.StdEncoding.EncodeToString(buf[:n])})
 		}
 		if err != nil {
 			if err != io.EOF {
-				_ = a.send(frame{"type": "error", "rid": rid, "error": "engine response interrupted"})
+				_ = send(frame{"type": "error", "rid": rid, "error": "engine response interrupted"})
 				return
 			}
 			break
 		}
 	}
-	_ = a.send(frame{"type": "end", "rid": rid})
+	_ = send(frame{"type": "end", "rid": rid})
 	tokens := a.account(all, time.Since(start))
 	if resp.StatusCode == 200 {
 		var u struct {
@@ -533,12 +597,12 @@ func (a *agent) handle(m frame) {
 }
 
 // checkBody applies guardRequest with the models the engine offers right now.
-func (a *agent) checkBody(path string, body []byte) ([]byte, string) {
+func (a *agent) checkBodyContext(ctx context.Context, path string, body []byte) ([]byte, string) {
 	// A chat path takes chat models only and embeddings take embedding models only: some engines (LM Studio) answer
 	// a request for an unsuitable model with whatever model is loaded.
 	wantEmbed := path == "/v1/embeddings"
 	models := map[string]bool{}
-	for _, m := range a.models() {
+	for _, m := range a.modelsContext(ctx) {
 		if (m["kind"] == "embed") == wantEmbed {
 			models[m["id"].(string)] = true
 		}
@@ -571,7 +635,7 @@ func (a *agent) account(body []byte, d time.Duration) int {
 // what occupies the owner's memory: on the pilot Mac a request for a 27B model next to a loaded 7B ran 24 GB out and
 // froze the computer, and with auto-evict a load also kills the request running on the evicted model. So on LM Studio
 // only models the owner loaded are served. Ollama schedules loads against free memory itself and is not asked.
-func (a *agent) wouldLoad(body []byte) bool {
+func (a *agent) wouldLoadContext(ctx context.Context, body []byte) bool {
 	if a.engineTag != "lmstudio" {
 		return false
 	}
@@ -581,8 +645,11 @@ func (a *agent) wouldLoad(body []byte) bool {
 	if json.Unmarshal(body, &b) != nil || b.Model == "" {
 		return false
 	}
-	c := &http.Client{Timeout: 2 * time.Second}
-	r, err := c.Get(a.engine + "/api/v0/models")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.engine+"/api/v0/models", nil)
+	if err != nil {
+		return true
+	}
+	r, err := engineClient(2 * time.Second).Do(req)
 	if err != nil {
 		return true // cannot tell: do not risk a load
 	}
@@ -590,7 +657,7 @@ func (a *agent) wouldLoad(body []byte) bool {
 	var list struct {
 		Data []struct{ ID, State string } `json:"data"`
 	}
-	if json.NewDecoder(r.Body).Decode(&list) != nil {
+	if r.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&list) != nil {
 		return true
 	}
 	for _, m := range list.Data {
@@ -646,7 +713,7 @@ func (a *agent) ollamaShow(c *http.Client, id string) map[string]any {
 			QuantizationLevel string `json:"quantization_level"`
 		} `json:"details"`
 	}
-	if r.StatusCode != 200 || json.NewDecoder(r.Body).Decode(&s) != nil {
+	if r.StatusCode != 200 || json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&s) != nil {
 		return nil
 	}
 	f := map[string]any{"tools": contains(s.Capabilities, "tools"), "quant": s.Details.QuantizationLevel}
@@ -673,7 +740,7 @@ func (a *agent) ollamaShow(c *http.Client, id string) map[string]any {
 // says (LM Studio's /api/v0/models, Ollama's /api/ps); the plain list otherwise.
 func (a *agent) engineModels() []map[string]any {
 	base := a.models()
-	c := &http.Client{Timeout: 4 * time.Second}
+	c := engineClient(4 * time.Second)
 	loaded := map[string]bool{}
 	activeContext := map[string]int{}
 	extra := map[string]map[string]any{}
@@ -688,7 +755,7 @@ func (a *agent) engineModels() []map[string]any {
 					Capabilities                  []string `json:"capabilities"`
 				} `json:"data"`
 			}
-			if json.NewDecoder(r.Body).Decode(&b) == nil {
+			if json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&b) == nil {
 				for _, m := range b.Data {
 					loaded[m.ID] = m.State == "loaded"
 					ctx := m.MaxContextLength
@@ -855,6 +922,7 @@ func main() {
 	if cfg.Concurrent < 1 {
 		cfg.Concurrent = 1
 	}
+	cfg.Concurrent = min(cfg.Concurrent, maxConcurrent)
 	if cfg.MaxTokens < 16 {
 		cfg.MaxTokens = 4096
 	}
@@ -864,7 +932,7 @@ func main() {
 	if cfg.ElectricityPerKwh <= 0 {
 		cfg.ElectricityPerKwh = 0.30
 	}
-	a := &agent{cfg: cfg, key: key, providerID: providerID(key), slots: make(chan struct{}, cfg.Concurrent), inflight: map[string]context.CancelFunc{}, reasoning: map[string]bool{}, paused: cfg.Paused, stateChanged: make(chan struct{}, 1)}
+	a := &agent{cfg: cfg, key: key, providerID: providerID(key), inflight: map[string]context.CancelFunc{}, reasoning: map[string]bool{}, paused: cfg.Paused, stateChanged: make(chan struct{}, 1)}
 	a.loadJobs()
 	go a.serveLocal()
 	gpu := detectGpu()
