@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>DYNAMIS provider</title>
+<style>
+:root { --bg:#f6f7fb; --card:#fff; --ink:#151827; --muted:#6b7086; --line:#e6e8f0; --accent:#6d4cff; --ok:#14a06b; --warn:#d98a00; --bad:#d23b3b; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f1117; --card:#171a23; --ink:#eceef6; --muted:#9aa0b6; --line:#262a36; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; align-items:center; gap:12px; padding:16px 22px; border-bottom:1px solid var(--line); background:var(--card); flex-wrap:wrap; }
+header h1 { font-size:18px; margin:0; } header .id { color:var(--muted); font-size:13px; font-family:ui-monospace,monospace; }
+.pill { padding:3px 10px; border-radius:999px; font-size:13px; font-weight:600; }
+.serving { background:#14a06b22; color:var(--ok); } .paused,.offline { background:#d98a0022; color:var(--warn); } .idle { background:#6d4cff22; color:var(--accent); }
+.grow { flex:1; }
+button { font:inherit; border-radius:10px; padding:8px 16px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+select { font:inherit; padding:6px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+main { max-width:1100px; margin:0 auto; padding:20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px; }
+[hidden] { display:none !important; }
+.card { min-width:0; overflow-wrap:anywhere; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+.card h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+.row { display:flex; justify-content:space-between; gap:10px; padding:4px 0; } .row span:first-child { color:var(--muted); }
+.big { font-size:28px; font-weight:700; }
+.bar { height:8px; border-radius:6px; background:var(--line); overflow:hidden; margin:6px 0 10px; } .bar i { display:block; height:100%; background:var(--accent); }
+.model { padding:6px 0; border-top:1px solid var(--line); } .model:first-child { border-top:0; } .model b { font-family:ui-monospace,monospace; font-size:13px; }
+.tags span { display:inline-block; font-size:12px; padding:1px 7px; border-radius:6px; background:var(--line); margin:3px 4px 0 0; }
+input { font:inherit; width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink); font-family:ui-monospace,monospace; font-size:13px; }
+.msg { font-size:13px; margin-top:6px; min-height:18px; } .err { color:var(--bad); } .okm { color:var(--ok); }
+.jobs { font-size:13px; } .jobs div { display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-top:1px solid var(--line); }
+.wide { grid-column:1/-1; } .muted { color:var(--muted); font-size:13px; }
+#login { max-width:520px; margin:60px auto; } a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>DYNAMIS</h1><span class="id" id="pid"></span><span class="pill" id="status"></span>
+  <span class="grow"></span>
+  <select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option><option value="es">Español</option><option value="fr">Français</option><option value="zh">中文</option></select>
+  <button id="toggle" class="primary"></button>
+</header>
+<div id="login" class="card" hidden><h2 data-t="login_title"></h2><p data-t="login_text"></p><pre>dynamis-agent -panel</pre></div>
+<main id="main" hidden>
+  <section class="card"><h2 data-t="gpu"></h2>
+    <div class="big" id="gpuName">—</div>
+    <div class="row"><span data-t="util"></span><span id="util">—</span></div><div class="bar"><i id="utilBar" style="width:0"></i></div>
+    <p class="muted" data-t="util_note"></p>
+    <div class="row"><span data-t="memory"></span><span id="mem">—</span></div>
+    <div class="row"><span data-t="engine"></span><span id="engine">—</span></div>
+  </section>
+  <section class="card"><h2 data-t="load"></h2>
+    <div class="big" id="busy">—</div>
+    <div class="row"><span data-t="free_in"></span><span id="freeIn">—</span></div>
+    <div class="row"><span data-t="heavy_free_in"></span><span id="heavyFreeIn">—</span></div>
+    <div class="row"><span data-t="drain"></span><span id="drain">—</span></div>
+    <p class="muted" data-t="light_slot"></p>
+  </section>
+  <section class="card"><h2 data-t="today"></h2>
+    <div class="big" id="jobsToday">—</div>
+    <div class="row"><span data-t="tokens"></span><span id="tokensToday">—</span></div>
+    <div class="row"><span data-t="link"></span><span><a id="link" target="_blank" rel="noopener"></a></span></div>
+    <p class="muted" id="pilotNotice" data-t="pilot"></p>
+  </section>
+  <section class="card"><h2 data-t="models"></h2><div id="models"></div><p class="muted" data-t="models_note"></p></section>
+  <section class="card" id="payoutCard"><h2 data-t="payout"></h2>
+    <p class="muted" data-t="payout_note"></p>
+    <input id="wallet" placeholder="0x…" spellcheck="false" autocomplete="off">
+    <p><button id="saveWallet" data-t="save"></button></p><div class="msg" id="walletMsg"></div>
+  </section>
+  <section class="card wide"><h2 data-t="recent"></h2><div class="jobs" id="jobs"></div></section>
+</main>
+<script>
+const T = {
+ en:{serving:"serving",paused:"paused",offline:"offline",idle:"online, waiting for requests",pause:"Pause",start:"Start",gpu:"GPU",util:"Total GPU usage",util_note:"Includes all applications on this computer.",memory:"Memory",engine:"Engine",load:"Dynamis requests",busy:"{r} of {s} slots busy",free_in:"A light request can start in",heavy_free_in:"A heavy request can start in",drain:"Everything done in",now:"now",sec:"{n} s",light_slot:"With two or more slots, Dynamis reserves one for short requests.",today:"Today",jobs:"{n} requests",tokens:"Tokens",link:"Buyers reach this computer at",pilot:"Pilot: requests are served without payment.",models:"Models",models_note:"With LM Studio only loaded models are served: buyers cannot make it load another.",loaded:"loaded",not_loaded:"not loaded",tools:"function calling",ctx:"context {n}",speed:"{p} tok/s prompt, {g} tok/s output",payout:"Payout address",payout_note:"USDC on Base, to an address you control. Only the address is stored; never enter a key.",save:"Save",saved:"Saved.",bad_wallet:"Not an address on Base: 0x and 40 hexadecimal characters.",recent:"Recent requests",none:"Nothing yet.",login_title:"Open the panel from the agent",login_text:"This page needs this computer's token. Run the command below on this computer (or through SSH) and open the link it prints.",lost:"The agent does not answer."},
+ ru:{serving:"принимает задания",paused:"на паузе",offline:"не в сети",idle:"онлайн, ждёт запросы",pause:"Пауза",start:"Включить",gpu:"Видеокарта",util:"Общая загрузка GPU",util_note:"Учитывает все приложения на этом компьютере.",memory:"Память",engine:"Движок",load:"Запросы Dynamis",busy:"занято {r} из {s} слотов",free_in:"Лёгкий запрос начнётся через",heavy_free_in:"Тяжёлый запрос начнётся через",drain:"Всё будет готово через",now:"сейчас",sec:"{n} с",light_slot:"Если слотов два или больше, Dynamis оставляет один для лёгких запросов.",today:"Сегодня",jobs:"{n} запросов",tokens:"Токены",link:"Покупатели обращаются по адресу",pilot:"Пилот: запросы обслуживаются без оплаты.",models:"Модели",models_note:"С LM Studio обслуживаются только загруженные модели: покупатель не может заставить загрузить другую.",loaded:"загружена",not_loaded:"не загружена",tools:"вызов функций",ctx:"контекст {n}",speed:"{p} ток/с промпт, {g} ток/с ответ",payout:"Адрес для выплат",payout_note:"USDC в сети Base, на адрес, которым вы владеете. Хранится только адрес; никогда не вводите ключ.",save:"Сохранить",saved:"Сохранено.",bad_wallet:"Это не адрес в Base: 0x и 40 шестнадцатеричных символов.",recent:"Последние запросы",none:"Пока ничего.",login_title:"Откройте панель через агента",login_text:"Странице нужен токен этого компьютера. Выполните команду ниже на этом компьютере (или по SSH) и откройте ссылку, которую она выведет.",lost:"Агент не отвечает."},
+ es:{serving:"atendiendo",paused:"en pausa",offline:"sin conexión",idle:"en línea, esperando solicitudes",pause:"Pausar",start:"Iniciar",gpu:"GPU",util:"Uso total de la GPU",util_note:"Incluye todas las aplicaciones de este equipo.",memory:"Memoria",engine:"Motor",load:"Solicitudes de Dynamis",busy:"{r} de {s} ranuras ocupadas",free_in:"Una solicitud ligera empieza en",heavy_free_in:"Una solicitud pesada empieza en",drain:"Todo listo en",now:"ahora",sec:"{n} s",light_slot:"Con dos o más ranuras, Dynamis reserva una para solicitudes ligeras.",today:"Hoy",jobs:"{n} solicitudes",tokens:"Tokens",link:"Los compradores llegan a este equipo en",pilot:"Piloto: las solicitudes se atienden sin pago.",models:"Modelos",models_note:"Con LM Studio solo se sirven modelos cargados: un comprador no puede hacer que cargue otro.",loaded:"cargado",not_loaded:"no cargado",tools:"llamada a funciones",ctx:"contexto {n}",speed:"{p} tok/s prompt, {g} tok/s salida",payout:"Dirección de cobro",payout_note:"USDC en Base, a una dirección que usted controla. Solo se guarda la dirección; nunca introduzca una clave.",save:"Guardar",saved:"Guardado.",bad_wallet:"No es una dirección de Base: 0x y 40 caracteres hexadecimales.",recent:"Solicitudes recientes",none:"Nada todavía.",login_title:"Abra el panel desde el agente",login_text:"Esta página necesita el token de este equipo. Ejecute el comando de abajo en este equipo (o por SSH) y abra el enlace que imprime.",lost:"El agente no responde."},
+ fr:{serving:"en service",paused:"en pause",offline:"hors ligne",idle:"en ligne, attend des requêtes",pause:"Pause",start:"Démarrer",gpu:"GPU",util:"Utilisation totale du GPU",util_note:"Inclut toutes les applications de cet ordinateur.",memory:"Mémoire",engine:"Moteur",load:"Requêtes Dynamis",busy:"{r} sur {s} emplacements occupés",free_in:"Une requête légère démarre dans",heavy_free_in:"Une requête lourde démarre dans",drain:"Tout terminé dans",now:"maintenant",sec:"{n} s",light_slot:"Avec au moins deux emplacements, Dynamis en réserve un aux requêtes légères.",today:"Aujourd’hui",jobs:"{n} requêtes",tokens:"Jetons",link:"Les acheteurs joignent cet ordinateur à",pilot:"Pilote : les requêtes sont servies sans paiement.",models:"Modèles",models_note:"Avec LM Studio seuls les modèles chargés sont servis : un acheteur ne peut pas en faire charger un autre.",loaded:"chargé",not_loaded:"non chargé",tools:"appel de fonctions",ctx:"contexte {n}",speed:"{p} jet/s prompt, {g} jet/s sortie",payout:"Adresse de paiement",payout_note:"USDC sur Base, vers une adresse que vous contrôlez. Seule l’adresse est gardée ; ne saisissez jamais de clé.",save:"Enregistrer",saved:"Enregistré.",bad_wallet:"Ce n’est pas une adresse Base : 0x et 40 caractères hexadécimaux.",recent:"Requêtes récentes",none:"Rien pour l’instant.",login_title:"Ouvrez le panneau depuis l’agent",login_text:"Cette page a besoin du jeton de cet ordinateur. Lancez la commande ci-dessous sur cet ordinateur (ou par SSH) et ouvrez le lien affiché.",lost:"L’agent ne répond pas."},
+ zh:{serving:"接单中",paused:"已暂停",offline:"离线",idle:"在线，等待请求",pause:"暂停",start:"开始",gpu:"显卡",util:"GPU 总占用率",util_note:"包括这台电脑上的所有应用。",memory:"显存",engine:"引擎",load:"Dynamis 请求",busy:"{s} 个槽位中 {r} 个忙",free_in:"轻量请求可开始于",heavy_free_in:"重量请求可开始于",drain:"全部完成于",now:"现在",sec:"{n} 秒",light_slot:"如果有两个或更多槽位，Dynamis 会为轻量请求保留一个。",today:"今天",jobs:"{n} 个请求",tokens:"Token",link:"买家访问本机的地址",pilot:"试点：请求免费处理。",models:"模型",models_note:"使用 LM Studio 时只提供已加载的模型：买家无法让它加载其他模型。",loaded:"已加载",not_loaded:"未加载",tools:"函数调用",ctx:"上下文 {n}",speed:"提示 {p} token/秒，输出 {g} token/秒",payout:"收款地址",payout_note:"Base 链上的 USDC，打到您控制的地址。只保存地址；切勿输入私钥。",save:"保存",saved:"已保存。",bad_wallet:"不是 Base 地址：0x 加 40 个十六进制字符。",recent:"最近请求",none:"暂无。",login_title:"请通过智能体打开面板",login_text:"此页面需要本机的令牌。在本机（或通过 SSH）运行下面的命令，并打开它输出的链接。",lost:"智能体没有响应。"}
+};
+const $ = (id) => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+let lang = store.get("dynamis.lang") || (navigator.language || "en").slice(0, 2);
+if (!T[lang]) lang = "en";
+$("lang").value = lang;
+const t = (k, v = {}) => (T[lang][k] || T.en[k] || k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? "");
+function applyLang() { document.documentElement.lang = lang; document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = t(e.dataset.t); }); }
+$("lang").onchange = () => { lang = $("lang").value; store.set("dynamis.lang", lang); applyLang(); refresh(); };
+
+// The token arrives in the fragment (never sent to a server) and stays in this tab only.
+const frag = new URLSearchParams(location.hash.slice(1));
+let memToken = frag.get("token");
+const tab = { get() { try { return sessionStorage.getItem("dynamis.token"); } catch { return memToken; } }, set(v) { try { sessionStorage.setItem("dynamis.token", v); } catch {} } };
+if (memToken) { tab.set(memToken); history.replaceState(null, "", location.pathname); }
+const token = tab.get() || memToken;
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error(String(r.status));
+  return r.json();
+}
+const secs = (n) => (!n ? t("now") : t("sec", { n: Math.round(n) }));
+const txt = (id, v) => { $(id).textContent = v; };
+let snap = null;
+function render(s) {
+  snap = s;
+  const st = s.status || "serving";
+  $("status").className = "pill " + st; txt("status", t(st));
+  txt("pid", s.providerName || s.provider || "");
+  $("pid").title = s.provider || "";
+  $("toggle").textContent = st === "paused" ? t("start") : t("pause");
+  $("toggle").className = st === "paused" ? "primary" : "";
+  const g = s.gpu || {};
+  txt("gpuName", g.name || "—");
+  const u = Math.round((g.utilization || 0) * 100); txt("util", u + " %"); $("utilBar").style.width = u + "%";
+  txt("mem", g.vramTotalGb ? `${(g.vramUsedGb || 0).toFixed(1)} / ${g.vramTotalGb.toFixed(1)} GB` : "—");
+  txt("engine", s.engine || "—");
+  const l = s.load || {};
+  txt("busy", t("busy", { r: l.running ?? 0, s: l.slots ?? 0 }));
+  const canAccept = st === "idle" || st === "serving";
+  txt("freeIn", canAccept ? secs(l.freeInSec) : "—");
+  txt("heavyFreeIn", canAccept ? secs(l.heavyFreeInSec) : "—");
+  txt("drain", canAccept || l.running ? secs(l.drainSec) : "—");
+  const today = (s.history || []).slice(-1)[0] || {};
+  txt("jobsToday", t("jobs", { n: today.jobs || 0 }));
+  txt("tokensToday", Math.round((today.tokensM || 0) * 1e6).toLocaleString());
+  $("link").href = s.publicUrl || "#"; txt("link", s.publicUrl || "—");
+  const ms = $("models"); ms.replaceChildren();
+  for (const m of s.models || []) {
+    const d = document.createElement("div"); d.className = "model";
+    const b = document.createElement("b"); b.textContent = m.id; d.append(b);
+    const tags = document.createElement("div"); tags.className = "tags";
+    const add = (x) => { const e = document.createElement("span"); e.textContent = x; tags.append(e); };
+    add(m.loaded ? t("loaded") : t("not_loaded")); add(m.kind || "chat");
+    if (m.tools) add(t("tools")); if (m.contextLength) add(t("ctx", { n: m.contextLength }));
+    if (m.prefillTokPerSec) add(t("speed", { p: m.prefillTokPerSec, g: m.genTokPerSec }));
+    d.append(tags); ms.append(d);
+  }
+  $("payoutCard").hidden = s.pilot;
+  $("pilotNotice").hidden = s.pilot === false;
+  if (document.activeElement !== $("wallet")) $("wallet").value = s.wallet || "";
+  const js = $("jobs"); js.replaceChildren();
+  const recent = (s.jobs || []).slice(0, 12);
+  if (!recent.length) { const d = document.createElement("div"); d.textContent = t("none"); js.append(d); }
+  for (const j of recent) {
+    const d = document.createElement("div");
+    const a = document.createElement("span"); a.textContent = new Date(j.at).toLocaleTimeString();
+    const b = document.createElement("span"); b.textContent = `${j.model} · ${j.capability}`;
+    const c = document.createElement("span"); c.textContent = `${j.tokens} tok · ${Number(j.seconds).toFixed(1)} s`;
+    d.append(a, b, c); js.append(d);
+  }
+}
+async function refresh() {
+  try { render(await api("GET", "/v1/snapshot")); }
+  catch (e) { if (String(e.message) === "401") { $("main").hidden = true; $("login").hidden = false; } else { txt("status", t("lost")); $("status").className = "pill offline"; } }
+}
+$("toggle").onclick = async () => { await api("POST", "/v1/status", { status: snap && snap.status === "paused" ? "serving" : "paused" }); refresh(); };
+$("saveWallet").onclick = async () => {
+  const w = $("wallet").value.trim(); const m = $("walletMsg");
+  if (w && !/^0x[0-9a-fA-F]{40}$/.test(w)) { m.className = "msg err"; m.textContent = t("bad_wallet"); return; }
+  try { await api("POST", "/v1/wallet", { wallet: w }); m.className = "msg okm"; m.textContent = t("saved"); }
+  catch { m.className = "msg err"; m.textContent = t("bad_wallet"); }
+};
+applyLang();
+if (!token) { $("login").hidden = false; } else { $("main").hidden = false; refresh(); setInterval(refresh, 3000); }
+</script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DYNAMIS · GPUs and models shared by their owners</title>
+<meta name="description" content="DYNAMIS routes OpenAI-compatible chat and embeddings to models on computers their owners share. Free pilot. Share your GPU in one command.">
+<meta property="og:title" content="DYNAMIS · GPUs and models shared by their owners">
+<meta property="og:description" content="OpenAI-compatible chat and embeddings on GPUs their owners share. Free pilot.">
+<meta property="og:image" content="assets/dashboard-en.png">
+<link rel="canonical" href="https://alexar76.github.io/dynamis/">
+<style>
+:root { --bg:#0d1020; --bg2:#151a33; --card:#171c35; --ink:#eef0ff; --muted:#a7acd0; --line:#2a3058; --a:#7c5cff; --b:#22c3a6; }
+* { box-sizing:border-box; }
+body { margin:0; font:16px/1.55 Inter,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+a { color:#c7bcff; }
+.wrap { max-width:1120px; margin:0 auto; padding:0 24px; }
+nav { display:flex; align-items:center; gap:14px 18px; padding:18px 0; flex-wrap:wrap; }
+body { overflow-x:hidden; }
+nav b { letter-spacing:.2em; } nav .grow { flex:1; }
+nav a { color:var(--muted); text-decoration:none; font-size:15px; } nav a:hover { color:var(--ink); }
+select { font:inherit; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:5px 8px; }
+.hero { position:relative; min-height:min(78vh,700px); margin:0 0 10px; border-radius:22px; overflow:hidden; border:1px solid var(--line);
+  background:radial-gradient(120% 90% at 70% 40%, #1d1850 0%, #0d1020 62%); }
+.hero canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.hero .still { position:absolute; inset:auto 0 0 0; width:100%; opacity:.9; }
+body.has-3d .hero .still { display:none; }
+.hero .fade { position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(90deg, rgba(13,16,32,.92) 0%, rgba(13,16,32,.72) 34%, rgba(13,16,32,0) 62%); }
+.hero .copy { position:relative; z-index:2; max-width:560px; padding:56px 0 40px 44px; }
+@media (max-width: 860px) {
+  .hero { min-height:auto; }
+  .hero .fade { background:linear-gradient(180deg, rgba(13,16,32,.15) 0%, rgba(13,16,32,.92) 58%); }
+  .hero .copy { padding:330px 22px 28px; max-width:none; }
+  .hero .fade { background:linear-gradient(180deg, rgba(13,16,32,0) 0%, rgba(13,16,32,0) 36%, rgba(13,16,32,.94) 52%); }
+}
+.badge { position:absolute; z-index:3; right:18px; bottom:16px; font-size:12px; color:var(--muted); background:rgba(14,17,34,.78);
+  border:1px solid var(--line); border-radius:999px; padding:5px 12px; }
+.badge.live { color:#bff5e6; border-color:#22c3a666; } .badge.live::before { content:"● "; color:#3ddc84; }
+h1 { font-size:clamp(30px,4.2vw,50px); line-height:1.1; margin:0 0 14px; text-shadow:0 2px 24px rgba(0,0,0,.6); }
+.lead { color:#c7cbea; font-size:18px; max-width:560px; text-shadow:0 1px 14px rgba(0,0,0,.7); }
+.cta { display:flex; gap:12px; flex-wrap:wrap; margin:22px 0 8px; }
+.btn { display:inline-block; padding:11px 18px; border-radius:12px; text-decoration:none; font-weight:650; }
+.btn.p { background:linear-gradient(135deg,var(--a),var(--b)); color:#fff; } .btn.s { border:1px solid var(--line); color:var(--ink); }
+.note { color:var(--muted); font-size:14px; }
+section { padding:46px 0 10px; } h2 { font-size:26px; margin:0 0 18px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); gap:16px; }
+.card { min-width:0; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; }
+.card h3 { margin:0 0 8px; font-size:18px; } .card p { color:var(--muted); margin:0 0 12px; }
+pre { background:#0a0d1b; border:1px solid var(--line); border-radius:10px; padding:12px; overflow-x:auto; font:13px/1.5 ui-monospace,Menlo,Consolas,monospace; color:#dfe3ff; margin:8px 0 0; white-space:pre; }
+.flow { display:flex; align-items:stretch; gap:10px; flex-wrap:wrap; }
+.step { flex:1 1 150px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; }
+.step b { display:block; margin-bottom:4px; } .step span { color:var(--muted); font-size:14px; }
+.arrow { align-self:center; color:var(--b); font-size:22px; }
+.gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:16px; }
+.gallery figure { margin:0; } .gallery img { width:100%; border-radius:12px; border:1px solid var(--line); display:block; }
+.gallery figcaption { color:var(--muted); font-size:14px; margin-top:6px; }
+ul.facts { color:var(--muted); padding-left:20px; } ul.facts li { margin:6px 0; }
+footer { border-top:1px solid var(--line); margin-top:50px; padding:22px 0 40px; color:var(--muted); font-size:14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <b>DYNAMIS</b><span class="grow"></span>
+    <a href="https://dynamis.modelmarket.dev/" data-t="nav_live"></a>
+    <a href="https://github.com/alexar76/dynamis" >GitHub</a>
+    <select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option><option value="es">Español</option><option value="fr">Français</option><option value="zh">中文</option></select>
+  </nav>
+  <header class="hero">
+    <img class="still" src="assets/hero.svg" alt="Provider computers open outbound tunnels to the DYNAMIS relay, which serves ARGUS, HESTIA, API clients and the AIMarket Hub">
+    <canvas id="forge" aria-hidden="true"></canvas>
+    <div class="fade" aria-hidden="true"></div>
+    <div class="copy">
+      <h1 data-t="title"></h1>
+      <p class="lead" data-t="lead"></p>
+      <div class="cta">
+        <a class="btn p" href="#share" data-t="cta_share"></a>
+        <a class="btn s" href="#use" data-t="cta_use"></a>
+      </div>
+      <p class="note" data-t="pilot"></p>
+    </div>
+    <span class="badge" id="scene-badge" hidden></span>
+  </header>
+
+  <section>
+    <h2 data-t="three"></h2>
+    <div class="grid">
+      <div class="card" id="use"><h3 data-t="use_h"></h3><p data-t="use_p"></p>
+<pre>curl -fsS https://dynamis.modelmarket.dev/market/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  --data '{"messages":[{"role":"user","content":"Hello"}],"max_tokens":24}'</pre></div>
+      <div class="card" id="share"><h3 data-t="share_h"></h3><p data-t="share_p"></p>
+<pre># Windows (PowerShell)
+irm https://dynamis.modelmarket.dev/install.ps1 | iex
+# Windows (cmd)
+powershell -NoProfile -Command "irm https://dynamis.modelmarket.dev/install.ps1 | iex"
+# macOS, Linux
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh</pre></div>
+      <div class="card"><h3 data-t="relay_h"></h3><p data-t="relay_p"></p>
+<pre>git clone https://github.com/alexar76/dynamis
+cd dynamis && docker compose up -d --build</pre></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-t="how"></h2>
+    <div class="flow">
+      <div class="step"><b data-t="s1"></b><span data-t="s1p"></span></div><div class="arrow">→</div>
+      <div class="step"><b data-t="s2"></b><span data-t="s2p"></span></div><div class="arrow">→</div>
+      <div class="step"><b data-t="s3"></b><span data-t="s3p"></span></div><div class="arrow">→</div>
+      <div class="step"><b data-t="s4"></b><span data-t="s4p"></span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-t="safe"></h2>
+    <ul class="facts"><li data-t="f1"></li><li data-t="f2"></li><li data-t="f3"></li><li data-t="f4"></li><li data-t="f5"></li></ul>
+  </section>
+
+  <section>
+    <h2 data-t="gallery"></h2>
+    <div class="gallery">
+      <figure><img id="dash" src="assets/dashboard-en.png" alt="The public relay dashboard with an RTX 4060 laptop and an Apple M4 online"><figcaption data-t="g1"></figcaption></figure>
+      <figure><img src="assets/panel-dashboard.png" alt="The desktop provider panel (demo data)"><figcaption data-t="g2"></figcaption></figure>
+      <figure><img src="assets/panel-models.png" alt="The panel's model catalogue: which models fit this GPU (demo data)"><figcaption data-t="g3"></figcaption></figure>
+    </div>
+  </section>
+
+  <footer><span data-t="foot"></span> · <a href="https://github.com/alexar76/dynamis/blob/main/LICENSE">Apache-2.0</a> · <a href="https://github.com/alexar76/dynamis/blob/main/SECURITY.md" data-t="security"></a> · <a href="https://modelmarket.dev/">AIMarket</a></footer>
+</div>
+<script>
+const T = {
+ en:{scene_relay:"relay",scene_relay_sub:"route · queue · ETA",scene_ghost:"your GPU",scene_ghost_sub:"one command to join",scene_live:"Live: providers online now",scene_sim:"Illustration: the relay does not share its live list with this page",nav_live:"Live relay",title:"Run a model on someone's GPU. Or share yours.",lead:"DYNAMIS routes OpenAI-compatible chat and embeddings to models on computers their owners share. The owner keeps the machine; the relay finds the provider that will answer soonest.",cta_share:"Share your GPU",cta_use:"Call a model",pilot:"Free pilot: no key, no payment. The relay and the provider can read requests and answers, so send only public or synthetic data.",three:"Three ways in",use_h:"Call a model",use_p:"Any OpenAI client: point it at /market/v1. Or use dynamis.chat@v1 on AIMarket.",share_h:"Share your GPU",share_p:"One command: it finds the GPU, installs Ollama, offers models that fit and starts the agent.",relay_h:"Run your own relay",relay_p:"Docker Compose and an Nginx template. A relay you run yourself takes no fee.",how:"How a request travels",s1:"Buyer",s1p:"ARGUS, a HESTIA agent, the Hub or any API client sends a request.",s2:"Relay",s2p:"Picks the provider that will finish first: wait plus service time.",s3:"Agent",s3p:"Rebuilds the request from an allowlist and checks the model is loaded.",s4:"Engine",s4p:"Ollama or LM Studio on the provider's GPU, on loopback only.",safe:"What keeps a provider safe",f1:"No open ports: one outbound TLS tunnel.",f2:"Four paths, every request body rebuilt from an allowlist, text only.",f3:"Only models the owner loaded; buyers cannot load others.",f4:"One slot always free for light requests; busy answers say when a slot frees.",f5:"Signed downloads; the panel listens on 127.0.0.1 only.",gallery:"Gallery",g1:"The live relay with a Windows laptop and a Mac online.",g2:"The provider panel (demo data).",g3:"Models that fit this GPU (demo data).",foot:"DYNAMIS, part of the AIMarket ecosystem",security:"Security"},
+ ru:{scene_relay:"ретранслятор",scene_relay_sub:"маршрут · очередь · время",scene_ghost:"ваша видеокарта",scene_ghost_sub:"подключение одной командой",scene_live:"Вживую: поставщики в сети сейчас",scene_sim:"Иллюстрация: ретранслятор не отдаёт живой список этой странице",nav_live:"Ретранслятор онлайн",title:"Запустите модель на чужой видеокарте. Или поделитесь своей.",lead:"DYNAMIS направляет чат и эмбеддинги, совместимые с OpenAI, к моделям на компьютерах, которыми делятся их владельцы. Компьютер остаётся у владельца; ретранслятор находит поставщика, который ответит раньше всех.",cta_share:"Поделиться видеокартой",cta_use:"Вызвать модель",pilot:"Бесплатный пилот: без ключа и оплаты. Ретранслятор и поставщик могут читать запросы и ответы, поэтому отправляйте только открытые или синтетические данные.",three:"Три пути",use_h:"Вызвать модель",use_p:"Любой клиент OpenAI: укажите адрес /market/v1. Или используйте dynamis.chat@v1 в AIMarket.",share_h:"Поделиться видеокартой",share_p:"Одна команда: найдёт видеокарту, установит Ollama, предложит подходящие модели и запустит агента.",relay_h:"Свой ретранслятор",relay_p:"Docker Compose и шаблон Nginx. Собственный ретранслятор не берёт комиссии.",how:"Как проходит запрос",s1:"Покупатель",s1p:"ARGUS, агент HESTIA, Hub или любой API-клиент отправляет запрос.",s2:"Ретранслятор",s2p:"Выбирает поставщика, который закончит первым: ожидание плюс обработка.",s3:"Агент",s3p:"Собирает запрос заново по белому списку и проверяет, что модель загружена.",s4:"Движок",s4p:"Ollama или LM Studio на видеокарте поставщика, только на loopback.",safe:"Что защищает поставщика",f1:"Никаких открытых портов: один исходящий TLS-туннель.",f2:"Четыре пути, тело каждого запроса собирается по белому списку, только текст.",f3:"Только модели, загруженные владельцем; покупатель не может загрузить другие.",f4:"Один слот всегда свободен для лёгких запросов; ответ «занято» говорит, когда освободится слот.",f5:"Подписанные загрузки; панель слушает только 127.0.0.1.",gallery:"Галерея",g1:"Живой ретранслятор: в сети ноутбук на Windows и Mac.",g2:"Панель поставщика (демо-данные).",g3:"Модели, которые помещаются на эту видеокарту (демо-данные).",foot:"DYNAMIS, часть экосистемы AIMarket",security:"Безопасность"},
+ es:{scene_relay:"relé",scene_relay_sub:"ruta · cola · tiempo",scene_ghost:"su GPU",scene_ghost_sub:"un comando para unirse",scene_live:"En vivo: proveedores en línea ahora",scene_sim:"Ilustración: el relé no comparte su lista en vivo con esta página",nav_live:"Relé en línea",title:"Ejecute un modelo en la GPU de otra persona. O comparta la suya.",lead:"DYNAMIS dirige chat y embeddings compatibles con OpenAI a modelos en equipos que comparten sus dueños. El dueño conserva su equipo; el relé encuentra al proveedor que responderá antes.",cta_share:"Compartir su GPU",cta_use:"Llamar a un modelo",pilot:"Piloto gratuito: sin clave ni pago. El relé y el proveedor pueden leer solicitudes y respuestas, así que envíe solo datos públicos o sintéticos.",three:"Tres maneras de empezar",use_h:"Llamar a un modelo",use_p:"Cualquier cliente de OpenAI: apúntelo a /market/v1. O use dynamis.chat@v1 en AIMarket.",share_h:"Compartir su GPU",share_p:"Un comando: busca la GPU, instala Ollama, propone modelos que caben y arranca el agente.",relay_h:"Su propio relé",relay_p:"Docker Compose y una plantilla de Nginx. Un relé propio no cobra comisión.",how:"Cómo viaja una solicitud",s1:"Comprador",s1p:"ARGUS, un agente de HESTIA, el Hub o cualquier cliente de API envía una solicitud.",s2:"Relé",s2p:"Elige al proveedor que terminará primero: espera más servicio.",s3:"Agente",s3p:"Reconstruye la solicitud desde una lista blanca y comprueba que el modelo esté cargado.",s4:"Motor",s4p:"Ollama o LM Studio en la GPU del proveedor, solo en loopback.",safe:"Qué protege a un proveedor",f1:"Sin puertos abiertos: un único túnel TLS saliente.",f2:"Cuatro rutas, cada cuerpo reconstruido desde una lista blanca, solo texto.",f3:"Solo modelos que cargó el dueño; los compradores no pueden cargar otros.",f4:"Una ranura siempre libre para solicitudes ligeras; la respuesta de ocupado dice cuándo se libera.",f5:"Descargas firmadas; el panel escucha solo en 127.0.0.1.",gallery:"Galería",g1:"El relé en vivo con un portátil Windows y un Mac en línea.",g2:"El panel del proveedor (datos de demostración).",g3:"Modelos que caben en esta GPU (datos de demostración).",foot:"DYNAMIS, parte del ecosistema AIMarket",security:"Seguridad"},
+ fr:{scene_relay:"relais",scene_relay_sub:"route · file · délai",scene_ghost:"votre GPU",scene_ghost_sub:"une commande pour rejoindre",scene_live:"En direct : fournisseurs en ligne",scene_sim:"Illustration : le relais ne partage pas sa liste en direct avec cette page",nav_live:"Relais en ligne",title:"Faites tourner un modèle sur le GPU d’un autre. Ou partagez le vôtre.",lead:"DYNAMIS achemine le chat et les embeddings compatibles OpenAI vers des modèles sur des ordinateurs que leurs propriétaires partagent. Le propriétaire garde sa machine ; le relais trouve le fournisseur qui répondra le plus tôt.",cta_share:"Partager votre GPU",cta_use:"Appeler un modèle",pilot:"Pilote gratuit : ni clé ni paiement. Le relais et le fournisseur peuvent lire requêtes et réponses ; n’envoyez que des données publiques ou synthétiques.",three:"Trois façons de commencer",use_h:"Appeler un modèle",use_p:"N’importe quel client OpenAI : pointez-le vers /market/v1. Ou utilisez dynamis.chat@v1 sur AIMarket.",share_h:"Partager votre GPU",share_p:"Une commande : elle trouve le GPU, installe Ollama, propose des modèles qui tiennent et démarre l’agent.",relay_h:"Votre propre relais",relay_p:"Docker Compose et un modèle Nginx. Un relais que vous exploitez ne prend pas de commission.",how:"Le trajet d’une requête",s1:"Acheteur",s1p:"ARGUS, un agent HESTIA, le Hub ou tout client d’API envoie une requête.",s2:"Relais",s2p:"Choisit le fournisseur qui finira le premier : attente plus service.",s3:"Agent",s3p:"Reconstruit la requête depuis une liste blanche et vérifie que le modèle est chargé.",s4:"Moteur",s4p:"Ollama ou LM Studio sur le GPU du fournisseur, en loopback seulement.",safe:"Ce qui protège un fournisseur",f1:"Aucun port ouvert : un seul tunnel TLS sortant.",f2:"Quatre chemins, chaque corps reconstruit depuis une liste blanche, texte seulement.",f3:"Seulement les modèles chargés par le propriétaire ; un acheteur ne peut pas en charger d’autres.",f4:"Un emplacement toujours libre pour les requêtes légères ; la réponse « occupé » dit quand un emplacement se libère.",f5:"Téléchargements signés ; le panneau n’écoute que sur 127.0.0.1.",gallery:"Galerie",g1:"Le relais en direct avec un portable Windows et un Mac en ligne.",g2:"Le panneau du fournisseur (données de démonstration).",g3:"Modèles qui tiennent sur ce GPU (données de démonstration).",foot:"DYNAMIS, membre de l’écosystème AIMarket",security:"Sécurité"},
+ zh:{scene_relay:"中继",scene_relay_sub:"路由 · 排队 · 预计时间",scene_ghost:"你的 GPU",scene_ghost_sub:"一条命令即可加入",scene_live:"实时：当前在线的提供方",scene_sim:"示意图：中继尚未向此页面提供实时列表",nav_live:"在线中继",title:"在别人的 GPU 上运行模型，或共享你自己的。",lead:"DYNAMIS 把兼容 OpenAI 的聊天和嵌入请求路由到所有者共享的电脑上的模型。电脑仍归所有者；中继会找到最早能回答的提供方。",cta_share:"共享你的 GPU",cta_use:"调用模型",pilot:"免费试点：无需密钥，无需付款。中继和提供方能读取请求与回答，所以只发送公开或合成数据。",three:"三种使用方式",use_h:"调用模型",use_p:"任何 OpenAI 客户端：把地址指向 /market/v1。或在 AIMarket 上使用 dynamis.chat@v1。",share_h:"共享你的 GPU",share_p:"一条命令：找到 GPU、安装 Ollama、推荐放得下的模型并启动智能体。",relay_h:"运行自己的中继",relay_p:"Docker Compose 和 Nginx 模板。你自己运行的中继不收佣金。",how:"请求如何流转",s1:"买家",s1p:"ARGUS、HESTIA 智能体、Hub 或任何 API 客户端发出请求。",s2:"中继",s2p:"选出最先完成的提供方：等待时间加处理时间。",s3:"智能体",s3p:"按允许清单重建请求，并确认模型已加载。",s4:"引擎",s4p:"提供方 GPU 上的 Ollama 或 LM Studio，只在本地回环。",safe:"什么在保护提供方",f1:"不开放端口：只有一条出站 TLS 隧道。",f2:"四条路径，每个请求体都按允许清单重建，只有文本。",f3:"只提供所有者已加载的模型；买家无法加载其他模型。",f4:"始终为轻量请求保留一个槽位；“繁忙”回答会说明何时空出槽位。",f5:"下载经过签名；面板只监听 127.0.0.1。",gallery:"图集",g1:"在线中继：一台 Windows 笔记本和一台 Mac 在线。",g2:"提供方面板（演示数据）。",g3:"适合这块 GPU 的模型（演示数据）。",foot:"DYNAMIS，AIMarket 生态的一部分",security:"安全"}
+};
+// Storage can be unavailable (private windows, embedded previews): the page must still work without it.
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const pick = (new URLSearchParams(location.search).get("lang") || store.get("dynamis.lang") || (navigator.language || "en").slice(0, 2));
+let lang = T[pick] ? pick : "en";
+function apply() {
+  document.documentElement.lang = lang;
+  const badge = document.getElementById("scene-badge");
+  if (badge && badge.dataset.state) badge.textContent = (T[lang]["scene_" + badge.dataset.state] || "") + (badge.dataset.detail ? " · " + badge.dataset.detail : "");
+  document.querySelectorAll("[data-t]").forEach((e) => { e.textContent = T[lang][e.dataset.t] || T.en[e.dataset.t]; });
+  document.getElementById("dash").src = lang === "ru" ? "assets/dashboard-ru.png" : "assets/dashboard-en.png";
+  document.getElementById("lang").value = lang;
+}
+document.getElementById("lang").onchange = (e) => { lang = e.target.value; store.set("dynamis.lang", lang); apply(); if (window.dynamisRelabel) window.dynamisRelabel(); };
+window.dynamisApplyLang = apply;
+window.dynamisText = (k) => T[lang][k] || T.en[k];
+apply();
+</script>
+<script type="module" src="assets/hero.js?v=20261211"></script>
+</body>
+</html>

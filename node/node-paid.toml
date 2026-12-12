@@ -1,0 +1,16 @@
+# Metered requests use Dynamis' direct API. The federation can still discover live GPU status.
+name = "DYNAMIS GPU federation"
+url = "https://dynamis.modelmarket.dev"
+upstream = "http://server:8740"
+description = "Live GPU availability. Paid chat is served at https://dynamis.modelmarket.dev/market/v1/chat/completions using a ModelMarket balance."
+key_path = "data/node_signing_key"
+
+[[capability]]
+id = "dynamis.status@v1"
+product = "dynamis-models"
+name = "Check live Dynamis model availability"
+description = "Models available now, provider counts and wait times. To run chat, use the direct paid API at https://dynamis.modelmarket.dev/market/v1/chat/completions."
+price_usd = 0
+method = "GET"
+path = "/v1/market/status"
+input_schema = { type = "object", additionalProperties = false }

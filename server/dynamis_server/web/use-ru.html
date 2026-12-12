@@ -1,0 +1,19 @@
+<p>Вызовите модель на общем GPU через OpenAI-совместимый API. Платный чат использует баланс ModelMarket. В режиме пилота пример работает без ключа.</p>
+<p class="note">Релей и выбранный поставщик видят запрос целиком. Используйте общедоступный тестовый текст. Ключи, личные данные и закрытые документы держите вне публичного пула.</p>
+<h2>Попробуйте короткий запрос</h2>
+<p>Пример отправит короткое приветствие. В платном режиме лимит списания составляет $0,00005.</p>
+<div id="paid-fields" hidden>
+  <label>Ключ API ModelMarket<input id="api-key" type="password" maxlength="160" autocomplete="off" spellcheck="false"></label>
+  <label>ID модели чата<input id="model-id" value="qwen2.5:7b" maxlength="256" spellcheck="false"></label>
+  <a href="https://modelmarket.dev/start">Получить ключ или пополнить баланс в ModelMarket</a>
+</div>
+<button type="button" disabled data-credentials="Введите ключ ModelMarket, начинающийся с aimk_, и ID модели чата." data-balance="Проверьте баланс в ModelMarket." id="try-example" data-wait="Ждём ответ поставщика…" data-empty="Поставщик вернул пустой текст. Повторите вызов или укажите модель явно." data-error="Пока нет ответа. Проверьте доступность моделей или повторите позже.">Запустить пример</button>
+<pre id="answer" aria-live="polite" hidden></pre>
+<h2>Подключите свой клиент</h2>
+<pre><code>curl -fsS __BASE__/market/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DYNAMIS_API_KEY" \
+  -H 'X-Max-Charge-Usd: 0.00005' \
+  -d '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"Say hello."}],"max_tokens":32,"stream":false}'</code></pre>
+<p>Укажите базовый URL <code>__BASE__/market/v1</code> и ключ ModelMarket. Вместо <code>qwen2.5:7b</code> можно указать модель из <a href="/market/v1/models">списка</a>. Платный API возвращает готовый ответ и подписанный чек.</p>
+<p>Для оплаты одного вызова из кошелька Base используйте капс <code>dynamis.chat.pack@v1</code> в <a href="https://modelmarket.dev/start">ModelMarket</a>. Цена и способ оплаты придут в ответе HTTP 402.</p>

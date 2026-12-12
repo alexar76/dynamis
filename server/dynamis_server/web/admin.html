@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Поставщики GPU · DYNAMIS</title>
+<link rel="stylesheet" href="/catalogue.css">
+<style>
+  .admin main { padding-bottom: 48px; }
+  .admin .hero { min-height: 255px; }
+  .admin .hero h1 { font-size: clamp(36px, 5vw, 57px); }
+  .admin .hero-visual { max-height: 225px; }
+  .admin .login { display: grid; gap: 8px; max-width: 24rem; margin-top: 21px; }
+  .admin .login[hidden] { display: none; }
+  .admin label { color: #e8ebfa; font-size: 13px; font-weight: 650; }
+  .admin input { width: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid #9399b8; border-radius: 9px;
+    background: #171d31; color: #fff; font: inherit; }
+  .admin button { cursor: pointer; font-family: inherit; }
+  .admin .login button { justify-self: start; }
+  .admin .operator-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 28px 0 16px; }
+  .operator-head h2 { margin: 0; }
+  .admin .small-action { min-height: 40px; padding: 6px 12px; border-radius: 8px; color: #242744;
+    background: #fdfdff; border: 1px solid #d5d9e8; font-size: 13px; font-weight: 680; }
+  .admin .small-action:hover:not(:disabled) { background: #e8e5fc; }
+  .admin button:disabled { opacity: .6; cursor: wait; }
+  .admin .action-row { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+  .admin .status-text { color: #6b385d; min-height: 1.5em; margin: 10px 0 0; font-size: 13px; }
+  .admin .hero .status-text { color: #f8b8dc; }
+  .admin .trust .pill { white-space: nowrap; flex-shrink: 0; }
+  .admin .routing { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+  .admin .routing label, .admin .priority label { color: var(--ink); }
+  .admin .routing .note { margin: 0; }
+  .admin .priority { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .admin .priority input { width: 5.3rem; min-height: 40px; background: #f9f9ff; color: var(--ink); border-color: #d5d9e8; }
+  .admin .gpu-access { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 8px 12px; align-items: center; margin-top: 16px; }
+  .admin .gpu-access label { color: var(--ink); font-size: 13px; font-weight: 680; }
+  .admin .gpu-access select { min-width: 0; width: 100%; }
+  .admin .gpu-access .note { grid-column: 1 / -1; margin: 0; }
+  @media (max-width: 740px) {
+    .admin .hero { min-height: 0; padding: 29px 21px 16px; }
+    .admin .hero-visual { max-height: 132px; }
+    .admin .gpu-access { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body class="admin">
+<header>
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>DYNAMIS</a>
+  <a href="/">Каталог</a>
+</header>
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <h1>Поставщики GPU</h1>
+      <p>Проверяйте подключённые машины и назначайте доверенных поставщиков по ID.</p>
+      <form class="login" id="login">
+        <label for="password">Пароль администратора</label>
+        <input id="password" type="password" required autocomplete="current-password">
+        <button type="submit" class="cta primary">Войти</button>
+      </form>
+      <div class="status-text" id="login-status" aria-live="polite"></div>
+    </div>
+    <div class="hero-visual" aria-hidden="true">
+      <div class="orbit"><i></i></div>
+      <div class="orbit orbit-inner"><i></i></div>
+      <span class="brand-mark hero-mark"></span>
+    </div>
+  </section>
+  <section id="operator" hidden>
+    <div class="operator-head">
+      <h2>Подключения</h2>
+      <button type="button" class="small-action" id="refresh">Обновить</button>
+    </div>
+    <div class="box routing">
+      <label for="routing-mode">Выбор GPU для ARGUS</label>
+      <select id="routing-mode">
+        <option value="automatic">Автоматически</option>
+        <option value="manual">Вручную</option>
+      </select>
+      <p class="note" id="routing-help"></p>
+    </div>
+    <div class="status-text" id="result" aria-live="polite"></div>
+    <div class="grid" id="operator-providers"></div>
+  </section>
+</main>
+<script src="/admin.js" defer></script>
+</body>
+</html>

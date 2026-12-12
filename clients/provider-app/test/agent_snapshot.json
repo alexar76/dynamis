@@ -1,0 +1,272 @@
+{
+ "agent": "0.1.0",
+ "demo": false,
+ "electricityPerKwh": 0.3,
+ "engine": "lmstudio",
+ "gpu": {
+  "name": "Apple M4",
+  "vramTotalGb": 24,
+  "vramUsedGb": 1.474578857421875,
+  "utilization": 0.51,
+  "temperatureC": 0,
+  "powerW": 0,
+  "powerLimitW": 0,
+  "bandwidthGbs": 120
+ },
+ "history": [
+  {
+   "day": "2026-11-11",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-12",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-13",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-14",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-15",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-16",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-17",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-18",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-19",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-20",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-21",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-22",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-23",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-24",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-25",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-26",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-27",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-28",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-29",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-11-30",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-01",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-02",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-03",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-04",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-05",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-06",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-07",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-08",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-09",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  },
+  {
+   "day": "2026-12-10",
+   "jobs": 0,
+   "tokensM": 0,
+   "usd": 0
+  }
+ ],
+ "hub": "https://dynamis.modelmarket.dev",
+ "jobs": [],
+ "measuredTokPerSec": null,
+ "models": [
+  {
+   "arch": "qwen3_5",
+   "engine": "lmstudio",
+   "id": "qwen3.8-27b-mlx",
+   "installed": true,
+   "kind": "chat",
+   "license": "",
+   "loaded": false,
+   "maxContext": 262144,
+   "name": "qwen3.8-27b-mlx",
+   "quant": "4bit",
+   "source": "lmstudio"
+  },
+  {
+   "arch": "nomic-bert",
+   "engine": "lmstudio",
+   "id": "text-embedding-nomic-embed-text-v1.5",
+   "installed": true,
+   "kind": "embed",
+   "license": "",
+   "loaded": false,
+   "maxContext": 2048,
+   "name": "text-embedding-nomic-embed-text-v1.5",
+   "quant": "Q4_K_M",
+   "source": "lmstudio"
+  }
+ ],
+ "payouts": [],
+ "pilot": true,
+ "provider": "p0000000000000000test",
+ "publicUrl": "https://dynamis.example/p/p0000000000000000test/",
+ "reputation": {
+  "checksPassed": 0,
+  "checksTotal": 0,
+  "deliveries30d": 0,
+  "uptime30d": 0
+ },
+ "schedule": {
+  "alwaysOn": true,
+  "startHour": 9,
+  "endHour": 23,
+  "days": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7
+  ],
+  "pauseWhenGaming": false,
+  "maxTempC": 83,
+  "maxPowerPercent": 0.8,
+  "vramShare": 0.9,
+  "diskGb": 40,
+  "startWithSystem": false
+ },
+ "status": "idle",
+ "tariffs": [
+  {
+   "capability": "chat",
+   "enabled": true,
+   "marketReference": 0.04,
+   "price": 0.1,
+   "recommendedHigh": 0.15,
+   "recommendedLow": 0.05,
+   "unitKey": "unit.per_m_out"
+  }
+ ],
+ "wallet": ""
+}

@@ -1,0 +1,473 @@
+{
+  "date": "2026-12-10",
+  "time_zone": "Europe/Amsterdam",
+  "timing": "Non-streaming request wall time through the public Dynamis relay, seconds",
+  "windows": {
+    "provider": "dynamis-df1bb298b59f95d6ab8c",
+    "hardware": "RTX 4060 Laptop GPU, 8 GB",
+    "engine": "Ollama",
+    "model": "qwen2.5:7b",
+    "quantization": "Q4_K_M"
+  },
+  "mac": {
+    "provider": "dynamis-63a34763158190ce5311",
+    "hardware": "Apple M4",
+    "engine": "LM Studio",
+    "model": "qwen2.5-7b-instruct",
+    "quantization": "4bit MLX"
+  },
+  "argus": {
+    "windows": {
+      "request_bytes_without_model": 49718,
+      "request_sha256_without_model": "0f4d9002af2c69f15f802ef1218df52576d30586a970d36acd1da5edb5fcfe9d",
+      "message_count": 2,
+      "tools": 9,
+      "usage": {
+        "prompt_tokens": 2050,
+        "prompt_tokens_details": {
+          "cached_tokens": 4
+        },
+        "completion_tokens": 8,
+        "total_tokens": 2058
+      }
+    },
+    "mac": {
+      "request_bytes_without_model": 49727,
+      "request_sha256_without_model": "b8b7c693584d9d2dcaa61f972c91e2924e5c625fd1bb94ef4625b80f503a4dcf",
+      "message_count": 2,
+      "tools": 9,
+      "usage": {
+        "prompt_tokens": 13590,
+        "completion_tokens": 2,
+        "total_tokens": 13592,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      }
+    }
+  },
+  "context_probes": [
+    {
+      "case": "1000",
+      "request_sha256_without_model": "65a2648bc671df5347a49b222227f219d670d07b549bd4d1007027a6dbe7535a",
+      "answer_equal": true,
+      "windows": {
+        "http": 200,
+        "seconds": 1.36674,
+        "usage": {
+          "prompt_tokens": 1121,
+          "prompt_tokens_details": {
+            "cached_tokens": 3
+          },
+          "completion_tokens": 7,
+          "total_tokens": 1128
+        },
+        "answer": "ORCHID927",
+        "finish": "stop"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 8.682427,
+        "usage": {
+          "prompt_tokens": 1121,
+          "completion_tokens": 7,
+          "total_tokens": 1128,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "ORCHID927",
+        "finish": "stop"
+      }
+    },
+    {
+      "case": "3000",
+      "request_sha256_without_model": "c122564742869e4e41c5a5029c215480c32858bac0efe4dcffea2a3da7c3ee68",
+      "answer_equal": true,
+      "windows": {
+        "http": 200,
+        "seconds": 2.448539,
+        "usage": {
+          "prompt_tokens": 3239,
+          "prompt_tokens_details": {
+            "cached_tokens": 34
+          },
+          "completion_tokens": 7,
+          "total_tokens": 3246
+        },
+        "answer": "ORCHID927",
+        "finish": "stop"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 23.492016,
+        "usage": {
+          "prompt_tokens": 3239,
+          "completion_tokens": 7,
+          "total_tokens": 3246,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "ORCHID927",
+        "finish": "stop"
+      }
+    },
+    {
+      "case": "5000",
+      "request_sha256_without_model": "0c1b997b006c5cb0b6219c0911906b3b6c79ed17047d00db368571892f84b7ec",
+      "answer_equal": false,
+      "windows": {
+        "http": 200,
+        "seconds": 2.646501,
+        "usage": {
+          "prompt_tokens": 2050,
+          "prompt_tokens_details": {
+            "cached_tokens": 4
+          },
+          "completion_tokens": 24,
+          "total_tokens": 2074
+        },
+        "answer": "RECORD KEY: dawn, field, metal, green, copper, copper, mint, fin, opal, fire",
+        "finish": "length"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 39.077234,
+        "usage": {
+          "prompt_tokens": 5379,
+          "completion_tokens": 7,
+          "total_tokens": 5386,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "ORCHID927",
+        "finish": "stop"
+      }
+    }
+  ],
+  "matched_chat_setup": {
+    "endpoint": "/v1/chat/completions",
+    "max_tokens": 40,
+    "temperature": 0,
+    "stream": false,
+    "system": "Copy the text on the line beginning RECORD KEY. Return only the text after the colon verbatim, with no label, punctuation, quotation marks, or commentary.",
+    "neutral_words": [
+      "amber",
+      "apple",
+      "blade",
+      "blossom",
+      "bridge",
+      "brown",
+      "cedar",
+      "chair",
+      "cloud",
+      "copper",
+      "cream",
+      "dawn",
+      "dust",
+      "field",
+      "fin",
+      "fire",
+      "grass",
+      "green",
+      "leaf",
+      "maple",
+      "metal",
+      "mint",
+      "oak",
+      "opal",
+      "park",
+      "rain",
+      "reed",
+      "river",
+      "shell",
+      "snow",
+      "stone",
+      "wheat"
+    ],
+    "prefix": "450 words from Python random.Random(case).choices(neutral_words, k=450), joined by one space",
+    "suffix": "450 words from Python random.Random(case + 10000).choices(neutral_words, k=450), joined by one space",
+    "user_template": "{prefix}\nRECORD KEY: {record}\n{suffix}\nCopy the value after RECORD KEY.",
+    "record": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+    "schedule": "One request at a time; alternate Mac-first then Windows-first across pairs"
+  },
+  "matched_chat_pairs": [
+    {
+      "case": "7151",
+      "request_sha256_without_model": "32893f5c9aabee653b5df7425a4cff1248aacc7f4ab163981161e356755afd1a",
+      "answer_equal": false,
+      "windows": {
+        "http": 200,
+        "seconds": 2.163924,
+        "usage": {
+          "prompt_tokens": 1041,
+          "prompt_tokens_details": {
+            "cached_tokens": 3
+          },
+          "completion_tokens": 40,
+          "total_tokens": 1081
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak snow park snow cloud dawn shell oak cream river reed oak cloud chair bridge apple",
+        "finish": "length"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 10.579102,
+        "usage": {
+          "prompt_tokens": 1041,
+          "completion_tokens": 40,
+          "total_tokens": 1081,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak\nsnow park snow cloud dawn shell oak cream river reed oak cloud chair bridge",
+        "finish": "length"
+      }
+    },
+    {
+      "case": "7152",
+      "request_sha256_without_model": "916525b1298eeffa1f5668fcac04c501d9c673c9bda8ad68cd8124b0bbe31149",
+      "answer_equal": true,
+      "windows": {
+        "http": 200,
+        "seconds": 1.314917,
+        "usage": {
+          "prompt_tokens": 1037,
+          "prompt_tokens_details": {
+            "cached_tokens": 40
+          },
+          "completion_tokens": 25,
+          "total_tokens": 1062
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+        "finish": "stop"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 9.375416,
+        "usage": {
+          "prompt_tokens": 1037,
+          "completion_tokens": 25,
+          "total_tokens": 1062,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+        "finish": "stop"
+      }
+    },
+    {
+      "case": "7153",
+      "request_sha256_without_model": "bf723b985b151dd5b0d4736d569ba750fa41013a7461b11a137f0497bdf5a446",
+      "answer_equal": true,
+      "windows": {
+        "http": 200,
+        "seconds": 1.566566,
+        "usage": {
+          "prompt_tokens": 1036,
+          "prompt_tokens_details": {
+            "cached_tokens": 40
+          },
+          "completion_tokens": 25,
+          "total_tokens": 1061
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+        "finish": "stop"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 9.26865,
+        "usage": {
+          "prompt_tokens": 1036,
+          "completion_tokens": 25,
+          "total_tokens": 1061,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+        "finish": "stop"
+      }
+    },
+    {
+      "case": "7154",
+      "request_sha256_without_model": "9648e974f7784c983fb93d2ee619763da9d52e441e5110bfbd93a0b2adcdfe2c",
+      "answer_equal": true,
+      "windows": {
+        "http": 200,
+        "seconds": 1.43337,
+        "usage": {
+          "prompt_tokens": 1032,
+          "prompt_tokens_details": {
+            "cached_tokens": 40
+          },
+          "completion_tokens": 25,
+          "total_tokens": 1057
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+        "finish": "stop"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 9.210182,
+        "usage": {
+          "prompt_tokens": 1032,
+          "completion_tokens": 25,
+          "total_tokens": 1057,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak",
+        "finish": "stop"
+      }
+    },
+    {
+      "case": "7155",
+      "request_sha256_without_model": "f1e4f697a07c5c088a7375686ca6ff9ef77f1df022a8ac3a8d8f846f3da4f041",
+      "answer_equal": true,
+      "windows": {
+        "http": 200,
+        "seconds": 2.088359,
+        "usage": {
+          "prompt_tokens": 1036,
+          "prompt_tokens_details": {
+            "cached_tokens": 40
+          },
+          "completion_tokens": 40,
+          "total_tokens": 1076
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak metal stone river snow rain chair apple cedar brown snow green bridge snow dust mint metal",
+        "finish": "length"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 10.293956,
+        "usage": {
+          "prompt_tokens": 1036,
+          "completion_tokens": 40,
+          "total_tokens": 1076,
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "answer": "amber cedar bridge snow river apple green copper shell dawn leaf mint stone rain maple blue grass wheat chair cloud brown dust blade oak metal stone river snow rain chair apple cedar brown snow green bridge snow dust mint metal",
+        "finish": "length"
+      }
+    }
+  ],
+  "matched_chat_median_seconds": {
+    "windows": 1.566566,
+    "mac": 9.375416
+  },
+  "same_response_text_pairs": 4,
+  "same_response_text_median_seconds": {
+    "windows": 1.499968,
+    "mac": 9.322033
+  },
+  "raw_completion_pilot": [
+    {
+      "case": "1000",
+      "request_sha256_without_model": "17427a2858bc6992767fc7286802b66dc0df5aaad8cc04215aca98c0406a7e65",
+      "answer_equal": false,
+      "windows": {
+        "http": 200,
+        "seconds": 2.025972,
+        "usage": {
+          "prompt_tokens": 1111,
+          "prompt_tokens_details": {
+            "cached_tokens": 3
+          },
+          "completion_tokens": 34,
+          "total_tokens": 1145
+        },
+        "answer": "blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue",
+        "finish": "stop"
+      },
+      "mac": {
+        "http": 200,
+        "seconds": 23.583314,
+        "usage": {
+          "prompt_tokens": 1082,
+          "completion_tokens": 64,
+          "total_tokens": 1146
+        },
+        "answer": "blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue blue",
+        "finish": "length"
+      }
+    }
+  ],
+  "context_16k_retest": {
+    "configuration": "Operator set Ollama context to 16384 and restarted Ollama on Windows.",
+    "windows_request_sha256": "e348d4bb9487cde7386377893d278cd23739195b62dc93e72ef8bb549051573a",
+    "windows_request_identical_to_previous": true,
+    "mac_request_identical_to_previous": true,
+    "windows_marker": {
+      "http": 200,
+      "seconds": 19.459617,
+      "provider": "pdf1bb298b59f95d6ab8c",
+      "prompt_sha256": "45bda9b7d2345022a2e3c691ef34b251d59bafeab93e62a69113466207a21142",
+      "words": 12500,
+      "usage": {
+        "prompt_tokens": 13405,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens": 7,
+        "total_tokens": 13412
+      },
+      "reply": "ORCHID927",
+      "marker": "ORCHID927",
+      "error": null
+    },
+    "windows_before": {
+      "at": "2026-12-10T20:27:16.336Z",
+      "provider": "pdf1bb298b59f95d6ab8c",
+      "model": "qwen2.5:7b",
+      "taskClass": "tool-use",
+      "promptTokens": 2050,
+      "outputTokens": 8,
+      "seconds": 2.637,
+      "ok": true,
+      "reason": "structural"
+    },
+    "windows": {
+      "machine": "windows",
+      "provider": "pdf1bb298b59f95d6ab8c",
+      "cli_exit": 0,
+      "answer": "2 + 2 = 4",
+      "cli_seconds": 10.078,
+      "provider_seconds": 8.904,
+      "usage": {
+        "prompt_tokens": 13391,
+        "prompt_tokens_details": {
+          "cached_tokens": 3
+        },
+        "completion_tokens": 8,
+        "total_tokens": 13399
+      },
+      "tools": 9
+    },
+    "mac": {
+      "machine": "mac",
+      "provider": "p63a34763158190ce5311",
+      "cli_exit": 0,
+      "answer": "4",
+      "cli_seconds": 29.539,
+      "provider_seconds": 28.259,
+      "usage": {
+        "prompt_tokens": 13590,
+        "completion_tokens": 2,
+        "total_tokens": 13592,
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "tools": 9
+    }
+  }
+}

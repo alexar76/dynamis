@@ -1,0 +1,19 @@
+<p>通过兼容 OpenAI 的 API 调用共享 GPU 上的模型。付费聊天使用 ModelMarket 余额。启用可选试点后，示例无需密钥。</p>
+<p class="note">中继和被选中的提供方能读取请求。请使用公开的测试文本。不要向公共资源池发送凭据、私人文件或个人数据。</p>
+<h2>试用公开示例</h2>
+<p>示例发送一条固定的问候语。付费模式下费用上限为 0.00005 美元。</p>
+<div id="paid-fields" hidden>
+  <label>ModelMarket API 密钥<input id="api-key" type="password" maxlength="160" autocomplete="off" spellcheck="false"></label>
+  <label>聊天模型 ID<input id="model-id" value="qwen2.5:7b" maxlength="256" spellcheck="false"></label>
+  <a href="https://modelmarket.dev/start">在 ModelMarket 获取密钥或充值</a>
+</div>
+<button type="button" disabled data-credentials="请输入以 aimk_ 开头的 ModelMarket 密钥和聊天模型 ID。" data-balance="请检查 ModelMarket 余额。" id="try-example" data-wait="正在等待提供方…" data-empty="提供方没有返回文本。请重试，或明确指定一个模型。" data-error="暂时没有可用的回答。请检查可用性或稍后再试。">运行示例</button>
+<pre id="answer" aria-live="polite" hidden></pre>
+<h2>使用你的 API 客户端</h2>
+<pre><code>curl -fsS __BASE__/market/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DYNAMIS_API_KEY" \
+  -H 'X-Max-Charge-Usd: 0.00005' \
+  -d '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"Say hello."}],"max_tokens":32,"stream":false}'</code></pre>
+<p>将基础 URL 设为 <code>__BASE__/market/v1</code>，并填写 ModelMarket 密钥。您可以从<a href="/market/v1/models">模型列表</a>选用其他 ID 来替换 <code>qwen2.5:7b</code>。付费 API 返回完整回答和签名收据。</p>
+<p>若要使用 Base 钱包按次付费，请在 <a href="https://modelmarket.dev/start">ModelMarket</a> 调用 <code>dynamis.chat.pack@v1</code>。价格和付款方式以 HTTP 402 响应为准。</p>

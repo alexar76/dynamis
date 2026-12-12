@@ -1,0 +1,15 @@
+# No flutter_lints package (the app uses the Flutter SDK only); the analyzer's defaults plus a few strict checks.
+analyzer:
+  exclude:
+    - build/**
+    - windows/**
+    - macos/**
+    - linux/**
+  language:
+    strict-casts: true
+    strict-raw-types: true
+linter:
+  rules:
+    - prefer_const_constructors
+    - avoid_print
+    - always_declare_return_types

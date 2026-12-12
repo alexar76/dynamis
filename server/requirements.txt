@@ -1,0 +1,5 @@
+# Pinned to the versions the AIMarket hub runs with (aimarket-hub/.venv, 2026-12-10).
+fastapi==0.162.0
+uvicorn==0.52.1
+websockets==15.0.1
+cryptography==50.0.2

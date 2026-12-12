@@ -1,0 +1,24 @@
+<p>把你控制的电脑接入试点。智能体会主动建立出站 TLS 连接。让 Ollama 或 LM Studio 只监听本地回环。试点期间调用不收费，也没有收益。</p>
+<h2>1. 准备一个模型</h2>
+<p>如果机器内存足够，运行 <code>ollama pull qwen2.5:7b</code>。在 LM Studio 中，启动本地服务器并自行加载一个模型。引导式安装程序也可以提议安装 Ollama，并推荐更小的模型。</p>
+<h2>2. 下载、查看并运行安装程序</h2>
+<details open id="windows"><summary>Windows，PowerShell</summary>
+<pre><code>Invoke-WebRequest -UseBasicParsing __BASE__/install.ps1 -OutFile install-dynamis.ps1
+Get-Content .\install-dynamis.ps1
+.\install-dynamis.ps1</code></pre></details>
+<p>再次运行安装程序即可更新已有的 Windows 智能体，设置和模型会保留。如需重新设置引擎，请使用 <code>-FullInstall</code>。</p>
+<p>Windows 安装程序启动 Ollama 时，如果尚未配置上下文，会把默认上下文设为 16,384 个令牌。Ollama 会保留在其自身设置中选择的上下文。安装程序还会提议在每次请求后让模型保持加载 30 分钟（<code>OLLAMA_KEEP_ALIVE=30m</code>），这样买家不必等待 10–15 秒重新加载。</p>
+<details id="macos-linux" open><summary>macOS 或 Linux，终端</summary>
+<pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
+less install-dynamis.sh
+sh install-dynamis.sh</code></pre></details>
+<h2>3. 获得批准并确认已上线</h2>
+<p>安装程序会打印你的公共提供方 ID。只把这个 ID 交给你想加入的中继的运营者：对于本中继，请把它发送到 <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a>，主题写 <code>DYNAMIS provider</code>。获批后，智能体会自动重新连接。在<a href="/">提供方目录</a>中查找你的 ID 和已加载的模型。可以用 <code>dynamis-agent -panel</code> 打开本地面板来暂停或恢复工作。</p>
+<p class="note">请保管好智能体的身份密钥和本地面板令牌。试点不需要收款地址。提供服务期间，请保持桌面应用和引擎运行。</p>
+<h2>停止共享</h2>
+<p>在本地面板中暂停，可让智能体继续运行。要停止智能体并取消开机启动，请使用对应系统的命令。如果打算重新连接，请保留身份目录。</p>
+<ul>
+  <li>Windows PowerShell：<code>Stop-ScheduledTask -TaskName 'Dynamis Agent'; Disable-ScheduledTask -TaskName 'Dynamis Agent'</code></li>
+  <li>macOS：<code>launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.modelmarket.dynamis.agent.plist"</code>，并把该 plist 移出 <code>~/Library/LaunchAgents</code>。</li>
+  <li>Linux：<code>systemctl --user disable --now dynamis-agent.service</code></li>
+</ul>

@@ -1,0 +1,19 @@
+<p>Appelez des modèles sur des GPU partagés via une API compatible OpenAI. Le chat payant utilise le solde ModelMarket. Avec le pilote facultatif, l’exemple fonctionne sans clé.</p>
+<p class="note">Le relais et le fournisseur choisi peuvent lire la requête. Utilisez un texte de test public. N’envoyez au réseau public ni identifiants, ni fichiers privés, ni données personnelles.</p>
+<h2>Essayer un exemple public</h2>
+<p>Envoyez une courte salutation. En mode payant, l’exemple est plafonné à 0,00005 USD.</p>
+<div id="paid-fields" hidden>
+  <label>Clé d’API ModelMarket<input id="api-key" type="password" maxlength="160" autocomplete="off" spellcheck="false"></label>
+  <label>Identifiant du modèle de chat<input id="model-id" value="qwen2.5:7b" maxlength="256" spellcheck="false"></label>
+  <a href="https://modelmarket.dev/start">Obtenir une clé ou créditer le solde sur ModelMarket</a>
+</div>
+<button type="button" disabled data-credentials="Saisissez une clé ModelMarket commençant par aimk_ et l’identifiant du modèle." data-balance="Vérifiez votre solde ModelMarket." id="try-example" data-wait="En attente d’un fournisseur…" data-empty="Le fournisseur n’a renvoyé aucun texte. Réessayez ou choisissez un modèle précis." data-error="Pas de réponse exploitable pour l’instant. Vérifiez la disponibilité ou réessayez plus tard.">Lancer l’exemple</button>
+<pre id="answer" aria-live="polite" hidden></pre>
+<h2>Utiliser votre client d’API</h2>
+<pre><code>curl -fsS __BASE__/market/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DYNAMIS_API_KEY" \
+  -H 'X-Max-Charge-Usd: 0.00005' \
+  -d '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"Say hello."}],"max_tokens":32,"stream":false}'</code></pre>
+<p>Utilisez <code>__BASE__/market/v1</code> comme URL de base et votre clé ModelMarket. Vous pouvez remplacer <code>qwen2.5:7b</code> par un identifiant de la <a href="/market/v1/models">liste des modèles</a>. L’API payante renvoie une réponse complète et un reçu signé.</p>
+<p>Pour payer un appel depuis un portefeuille Base, utilisez <code>dynamis.chat.pack@v1</code> sur <a href="https://modelmarket.dev/start">ModelMarket</a>. Le prix et les modalités de paiement figurent dans la réponse HTTP 402.</p>

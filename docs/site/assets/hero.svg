@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-labelledby="t d">
+  <title id="t">DYNAMIS</title>
+  <desc id="d">Provider computers (an RTX 4060 laptop, an Apple M4, your GPU) each open an outbound tunnel to the DYNAMIS relay; the relay serves ARGUS, HESTIA, API clients and the AIMarket Hub.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1020"/>
+      <stop offset="1" stop-color="#1b1440"/>
+    </linearGradient>
+    <linearGradient id="relay" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c5cff"/>
+      <stop offset="1" stop-color="#22c3a6"/>
+    </linearGradient>
+    <linearGradient id="wire" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22c3a6" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#7c5cff" stop-opacity="0.9"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.04"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="420" fill="url(#bg)"/>
+  <rect width="1280" height="420" fill="url(#grid)"/>
+
+  <!-- title -->
+  <text x="64" y="92" fill="#ffffff" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="58" font-weight="800" letter-spacing="6">DYNAMIS</text>
+  <text x="66" y="130" fill="#b9b3e8" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="21">GPUs and models shared by their owners · OpenAI-compatible · free pilot</text>
+
+  <!-- provider cards -->
+  <g font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+    <g transform="translate(64,176)">
+      <rect width="250" height="58" rx="12" fill="#ffffff" fill-opacity="0.07" stroke="#22c3a6" stroke-opacity="0.6"/>
+      <rect x="14" y="17" width="30" height="24" rx="4" fill="#22c3a6"/>
+      <text x="58" y="27" fill="#fff" font-size="15" font-weight="700">RTX 4060 laptop</text>
+      <text x="58" y="46" fill="#9aa0c8" font-size="13">8 GB · Ollama · Windows</text>
+    </g>
+    <g transform="translate(64,250)">
+      <rect width="250" height="58" rx="12" fill="#ffffff" fill-opacity="0.07" stroke="#22c3a6" stroke-opacity="0.6"/>
+      <rect x="14" y="17" width="30" height="24" rx="4" fill="#22c3a6"/>
+      <text x="58" y="27" fill="#fff" font-size="15" font-weight="700">Apple M4</text>
+      <text x="58" y="46" fill="#9aa0c8" font-size="13">24 GB · LM Studio · macOS</text>
+    </g>
+    <g transform="translate(64,324)">
+      <rect width="250" height="58" rx="12" fill="#ffffff" fill-opacity="0.04" stroke="#ffffff" stroke-opacity="0.35" stroke-dasharray="5 5"/>
+      <rect x="14" y="17" width="30" height="24" rx="4" fill="none" stroke="#9aa0c8" stroke-dasharray="3 3"/>
+      <text x="58" y="27" fill="#fff" font-size="15" font-weight="700">your GPU</text>
+      <text x="58" y="46" fill="#9aa0c8" font-size="13">one command to join</text>
+    </g>
+  </g>
+
+  <!-- outbound tunnels -->
+  <g fill="none" stroke="url(#wire)" stroke-width="2.5">
+    <path d="M314 205 C 430 205, 470 278, 560 278"/>
+    <path d="M314 279 C 430 279, 470 282, 560 282"/>
+    <path d="M314 353 C 430 353, 470 286, 560 286" stroke-dasharray="6 6"/>
+  </g>
+  <text x="370" y="176" fill="#7f86b8" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">outbound TLS tunnels · no open ports</text>
+
+  <!-- relay -->
+  <g transform="translate(640,282)">
+    <polygon points="0,-84 73,-42 73,42 0,84 -73,42 -73,-42" fill="url(#relay)" opacity="0.18"/>
+    <polygon points="0,-62 54,-31 54,31 0,62 -54,31 -54,-31" fill="url(#relay)"/>
+    <text y="-4" text-anchor="middle" fill="#fff" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="800">relay</text>
+    <text y="18" text-anchor="middle" fill="#ecebff" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="12">route · queue · ETA</text>
+  </g>
+
+  <!-- buyers -->
+  <g fill="none" stroke="#7c5cff" stroke-opacity="0.75" stroke-width="2">
+    <path d="M718 266 C 800 266, 840 196, 930 196"/>
+    <path d="M718 276 C 800 276, 840 252, 930 252"/>
+    <path d="M718 288 C 800 288, 840 308, 930 308"/>
+    <path d="M718 298 C 800 298, 840 364, 930 364"/>
+  </g>
+  <g font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+    <g transform="translate(930,174)"><rect width="286" height="44" rx="10" fill="#ffffff" fill-opacity="0.07" stroke="#7c5cff" stroke-opacity="0.6"/><text x="16" y="28" fill="#fff" font-size="15" font-weight="700">ARGUS <tspan fill="#9aa0c8" font-weight="400">picks a model per step</tspan></text></g>
+    <g transform="translate(930,230)"><rect width="286" height="44" rx="10" fill="#ffffff" fill-opacity="0.07" stroke="#7c5cff" stroke-opacity="0.6"/><text x="16" y="28" fill="#fff" font-size="15" font-weight="700">HESTIA <tspan fill="#9aa0c8" font-weight="400">hosted agents call models</tspan></text></g>
+    <g transform="translate(930,286)"><rect width="286" height="44" rx="10" fill="#ffffff" fill-opacity="0.07" stroke="#7c5cff" stroke-opacity="0.6"/><text x="16" y="28" fill="#fff" font-size="15" font-weight="700">API clients <tspan fill="#9aa0c8" font-weight="400">/market/v1</tspan></text></g>
+    <g transform="translate(930,342)"><rect width="286" height="44" rx="10" fill="#ffffff" fill-opacity="0.07" stroke="#7c5cff" stroke-opacity="0.6"/><text x="16" y="28" fill="#fff" font-size="15" font-weight="700">AIMarket Hub <tspan fill="#9aa0c8" font-weight="400">dynamis.chat@v1</tspan></text></g>
+  </g>
+</svg>

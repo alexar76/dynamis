@@ -1,0 +1,24 @@
+<p>Connect a computer you control to the GPU pilot. The agent connects out over TLS. Keep Ollama or LM Studio listening on loopback. The pilot serves calls without payments or earnings.</p>
+<h2>1. Prepare one model</h2>
+<p>Run <code>ollama pull qwen2.5:7b</code> if your machine has room for it. In LM Studio, start the local server and load a model yourself. The guided installers can also offer an Ollama setup and suggest a smaller model.</p>
+<h2>2. Download, review and run the installer</h2>
+<details open id="windows"><summary>Windows, PowerShell</summary>
+<pre><code>Invoke-WebRequest -UseBasicParsing __BASE__/install.ps1 -OutFile install-dynamis.ps1
+Get-Content .\install-dynamis.ps1
+.\install-dynamis.ps1</code></pre></details>
+<p>Run the installer again to update an existing Windows agent while keeping its settings and models. Use <code>-FullInstall</code> if you want to run the engine setup again.</p>
+<p>When the Windows installer starts Ollama, it sets a default context of 16,384 tokens if none was configured. Ollama keeps the context selected in its own settings. The installer also offers to keep a model loaded for 30 minutes after each request (<code>OLLAMA_KEEP_ALIVE=30m</code>), so buyers do not wait 10–15 s for a reload.</p>
+<details id="macos-linux" open><summary>macOS or Linux, Terminal</summary>
+<pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
+less install-dynamis.sh
+sh install-dynamis.sh</code></pre></details>
+<h2>3. Approve the provider and check that it is online</h2>
+<p>The installer prints your public provider ID. Share only this ID with the operator of the relay you want to join: for this relay, email it to <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a> with the subject <code>DYNAMIS provider</code>. After approval, the agent reconnects on its own. Check the <a href="/">provider catalogue</a> for your ID and loaded models. You can pause or resume work from the local panel with <code>dynamis-agent -panel</code>.</p>
+<p class="note">Keep the agent identity key and the local panel token private. The pilot needs no payout address. Keep the desktop app and engine running while serving requests.</p>
+<h2>Stop sharing</h2>
+<p>Pause in the local panel to keep the agent running. To stop the agent and disable startup, use the commands for your system. Leave the identity directory in place if you plan to reconnect.</p>
+<ul>
+  <li>Windows PowerShell: <code>Stop-ScheduledTask -TaskName 'Dynamis Agent'; Disable-ScheduledTask -TaskName 'Dynamis Agent'</code></li>
+  <li>macOS: <code>launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.modelmarket.dynamis.agent.plist"</code> and move that plist out of <code>~/Library/LaunchAgents</code>.</li>
+  <li>Linux: <code>systemctl --user disable --now dynamis-agent.service</code></li>
+</ul>

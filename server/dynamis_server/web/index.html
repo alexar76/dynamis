@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenAI-compatible inference on shared GPUs | DYNAMIS</title>
+<meta name="description" content="Run chat completions and embeddings on shared GPUs via the DYNAMIS API, or connect your Ollama or LM Studio machine to the free pilot.">
+<link rel="canonical" href="__CANONICAL__">
+<meta property="og:type" content="website">
+<meta property="og:url" content="__CANONICAL__">
+<meta property="og:title" content="OpenAI-compatible inference on shared GPUs | DYNAMIS">
+<meta property="og:description" content="Try chat and embeddings on a shared GPU, or connect your model engine. Free pilot.">
+<link rel="stylesheet" href="/catalogue.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>DYNAMIS</a>
+  <select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option><option value="es">Español</option><option value="fr">Français</option><option value="zh">中文</option></select>
+</header>
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <h1 id="hero-title">OpenAI-compatible models on shared GPUs</h1>
+      <p id="hero-summary">Run chat and embeddings through an OpenAI-compatible API, or connect a GPU you own.</p>
+      <div class="actions">
+        <a class="cta primary" id="use-link" href="/use">Try the API</a>
+        <a class="cta" id="share-link" href="/share">Connect a GPU</a>
+      </div>
+      <small class="note" data-i="privacy">Free pilot. The relay and provider can see your prompts. Use public test data.</small>
+    </div>
+    <div class="hero-visual" aria-hidden="true">
+      <div class="orbit"><i></i></div>
+      <div class="orbit orbit-inner"><i></i></div>
+      <span class="brand-mark hero-mark"></span>
+    </div>
+  </section>
+  <div class="stats">
+    <div class="stat"><div class="v" id="s-prov">—</div><div class="l" data-i="s_prov"></div></div>
+    <div class="stat"><div class="v" id="s-vram">—</div><div class="l" data-i="s_vram"></div></div>
+    <div class="stat"><div class="v" id="s-models">—</div><div class="l" data-i="s_models"></div></div>
+    <div class="stat"><div class="v" id="s-jobs">—</div><div class="l" data-i="s_speed"></div></div>
+  </div>
+  <h2 data-i="online">Online GPU providers</h2>
+  <div class="grid" id="providers" aria-live="polite">Loading the provider catalogue…</div>
+  <noscript><p><a href="/v1/providers">Read the live provider catalogue as JSON</a>.</p></noscript>
+</main>
+<footer><span data-i="foot"></span> · <a href="/v1/providers">/v1/providers</a> · <a href="/v1/registry">/v1/registry</a> · <a href="https://modelmarket.dev">modelmarket.dev</a></footer>
+<script src="/site.js" defer></script>
+</body>
+</html>

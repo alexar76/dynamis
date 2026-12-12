@@ -1,0 +1,24 @@
+<p>Conecte al piloto un equipo que usted controla. El agente abre una conexión TLS saliente. Mantenga Ollama o LM Studio escuchando solo en loopback. Durante el piloto las llamadas se atienden sin pagos ni ingresos.</p>
+<h2>1. Prepare un modelo</h2>
+<p>Ejecute <code>ollama pull qwen2.5:7b</code> si su equipo tiene memoria suficiente. En LM Studio, inicie el servidor local y cargue un modelo usted mismo. Los instaladores guiados también pueden ofrecer instalar Ollama y sugerir un modelo más pequeño.</p>
+<h2>2. Descargue, revise y ejecute el instalador</h2>
+<details open id="windows"><summary>Windows, PowerShell</summary>
+<pre><code>Invoke-WebRequest -UseBasicParsing __BASE__/install.ps1 -OutFile install-dynamis.ps1
+Get-Content .\install-dynamis.ps1
+.\install-dynamis.ps1</code></pre></details>
+<p>Vuelva a ejecutar el instalador para actualizar un agente de Windows existente; conserva su configuración y sus modelos. Use <code>-FullInstall</code> si quiere repetir la configuración del motor.</p>
+<p>Cuando el instalador de Windows inicia Ollama, fija un contexto predeterminado de 16 384 tokens si no había ninguno configurado. Ollama conserva el contexto elegido en su propia configuración. El instalador también ofrece mantener un modelo cargado 30 minutos tras cada solicitud (<code>OLLAMA_KEEP_ALIVE=30m</code>), para que los compradores no esperen 10–15 s a que se recargue.</p>
+<details id="macos-linux" open><summary>macOS o Linux, Terminal</summary>
+<pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
+less install-dynamis.sh
+sh install-dynamis.sh</code></pre></details>
+<h2>3. Obtenga la aprobación y compruebe que está en línea</h2>
+<p>El instalador muestra su ID público de proveedor. Comparta solo este ID con el operador del relé al que quiere unirse: para este relé, envíelo a <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a> con el asunto <code>DYNAMIS provider</code>. Tras la aprobación, el agente se vuelve a conectar solo. Busque su ID y sus modelos cargados en el <a href="/">catálogo de proveedores</a>. Puede pausar o reanudar el trabajo desde el panel local con <code>dynamis-agent -panel</code>.</p>
+<p class="note">Mantenga en privado la clave de identidad del agente y el token del panel local. El piloto no necesita dirección de cobro. Mantenga en marcha la aplicación de escritorio y el motor mientras atiende solicitudes.</p>
+<h2>Dejar de compartir</h2>
+<p>Pause en el panel local para dejar el agente en marcha. Para detener el agente y desactivar su arranque, use los comandos de su sistema. Conserve el directorio de identidad si piensa volver a conectarse.</p>
+<ul>
+  <li>Windows PowerShell: <code>Stop-ScheduledTask -TaskName 'Dynamis Agent'; Disable-ScheduledTask -TaskName 'Dynamis Agent'</code></li>
+  <li>macOS: <code>launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.modelmarket.dynamis.agent.plist"</code> y saque ese plist de <code>~/Library/LaunchAgents</code>.</li>
+  <li>Linux: <code>systemctl --user disable --now dynamis-agent.service</code></li>
+</ul>

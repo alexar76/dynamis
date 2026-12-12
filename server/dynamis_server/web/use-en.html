@@ -1,0 +1,19 @@
+<p>Call chat models on shared GPUs through an OpenAI-compatible API. Paid chat uses your ModelMarket balance. In the optional pilot, examples run without a key.</p>
+<p class="note">The relay and the selected provider can read the request. Use public test text. Keep credentials, private files and personal data off the public pool.</p>
+<h2>Try a public example</h2>
+<p>Send a fixed greeting. In paid mode, the example is capped at $0.00005.</p>
+<div id="paid-fields" hidden>
+  <label>ModelMarket API key<input id="api-key" type="password" maxlength="160" autocomplete="off" spellcheck="false"></label>
+  <label>Chat model ID<input id="model-id" value="qwen2.5:7b" maxlength="256" spellcheck="false"></label>
+  <a href="https://modelmarket.dev/start">Get a key or add funds in ModelMarket</a>
+</div>
+<button type="button" disabled data-credentials="Enter a ModelMarket key starting with aimk_ and a chat model ID." data-balance="Check your ModelMarket balance." id="try-example" data-wait="Waiting for a provider…" data-empty="The provider returned no text. Try again or choose a model explicitly." data-error="No usable reply right now. Check availability or retry later.">Run example</button>
+<pre id="answer" aria-live="polite" hidden></pre>
+<h2>Use your API client</h2>
+<pre><code>curl -fsS __BASE__/market/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DYNAMIS_API_KEY" \
+  -H 'X-Max-Charge-Usd: 0.00005' \
+  -d '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"Say hello."}],"max_tokens":32,"stream":false}'</code></pre>
+<p>Set the base URL to <code>__BASE__/market/v1</code> and use your ModelMarket key. Replace <code>qwen2.5:7b</code> with the model ID you want from the <a href="/market/v1/models">list</a>. The paid API returns one complete answer and a signed receipt.</p>
+<p>To pay for one call from a Base wallet, use <code>dynamis.chat.pack@v1</code> in <a href="https://modelmarket.dev/start">ModelMarket</a>. Read the price and payment instructions from the HTTP 402 response.</p>

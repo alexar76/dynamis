@@ -1,0 +1,24 @@
+<p>Подключите свой компьютер к пилоту. Агент сам устанавливает исходящее TLS-соединение. Ollama и LM Studio должны слушать только локальный интерфейс. Во время пилота вызовы и участие бесплатны, выплат поставщикам пока нет.</p>
+<h2>1. Подготовьте одну модель</h2>
+<p>Если хватает памяти, загрузите модель командой <code>ollama pull qwen2.5:7b</code>. В LM Studio запустите локальный сервер и загрузите модель вручную. Установщик также может предложить Ollama и модель меньшего размера.</p>
+<h2>2. Скачайте, просмотрите и запустите установщик</h2>
+<details open id="windows"><summary>Windows, PowerShell</summary>
+<pre><code>Invoke-WebRequest -UseBasicParsing __BASE__/install.ps1 -OutFile install-dynamis.ps1
+Get-Content .\install-dynamis.ps1
+.\install-dynamis.ps1</code></pre></details>
+<p>Для обновления Windows-агента запустите установщик ещё раз. Настройки и модели сохранятся. Если хотите снова настроить движок, добавьте <code>-FullInstall</code>.</p>
+<p>Когда Windows-установщик запускает Ollama, он задаёт контекст по умолчанию в 16 384 токена, если значение ещё не настроено. Ollama сохраняет контекст, выбранный в её собственных настройках. Установщик также предлагает держать модель загруженной 30 минут после каждого запроса (<code>OLLAMA_KEEP_ALIVE=30m</code>), чтобы покупатели не ждали 10–15 с повторной загрузки.</p>
+<details open id="macos-linux"><summary>macOS или Linux, терминал</summary>
+<pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
+less install-dynamis.sh
+sh install-dynamis.sh</code></pre></details>
+<h2>3. Получите допуск и проверьте подключение</h2>
+<p>Установщик покажет публичный ID поставщика. Передайте этот ID оператору ретранслятора: для этого ретранслятора отправьте его на <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a> с темой <code>DYNAMIS provider</code>. После допуска агент переподключится сам. Проверьте свой ID и модели в <a href="/">каталоге поставщиков</a>. Поставить работу на паузу можно через локальную панель <code>dynamis-agent -panel</code>.</p>
+<p class="note">Храните ключ агента и токен локальной панели у себя. Для пилота платёжный адрес не требуется. Пока принимаете запросы, держите агент и движок запущенными.</p>
+<h2>Остановите приём запросов</h2>
+<p>Пауза в панели останавливает приём запросов без выхода из агента. Если хотите остановить сам агент и отключить автозапуск, выполните команды для своей системы. Сохраните каталог с ключом, если планируете вернуться в пилот.</p>
+<ul>
+  <li>Windows PowerShell: <code>Stop-ScheduledTask -TaskName 'Dynamis Agent'; Disable-ScheduledTask -TaskName 'Dynamis Agent'</code></li>
+  <li>macOS: выполните <code>launchctl bootout "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.modelmarket.dynamis.agent.plist"</code> и переместите этот plist из <code>~/Library/LaunchAgents</code>.</li>
+  <li>Linux: <code>systemctl --user disable --now dynamis-agent.service</code></li>
+</ul>

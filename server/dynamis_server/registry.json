@@ -1,0 +1,13 @@
+{
+  "note": "Models the catalogue knows by architecture (from each model's config.json). Files are pinned by SHA-256 per quant when a provider announces them; only GGUF and safetensors are accepted.",
+  "models": [
+    {"id": "llama-3.1-8b-instruct", "name": "Llama 3.1 8B Instruct", "paramsB": 8.0, "layers": 32, "kvHeads": 8, "headDim": 128, "license": "Llama 3.1", "source": "hf:bartowski/Meta-Llama-3.1-8B-Instruct-GGUF"},
+    {"id": "qwen2.5-7b-instruct", "name": "Qwen2.5 7B Instruct", "paramsB": 7.6, "layers": 28, "kvHeads": 4, "headDim": 128, "license": "Apache-2.0", "source": "hf:Qwen/Qwen2.5-7B-Instruct-GGUF"},
+    {"id": "mistral-7b-instruct-v0.3", "name": "Mistral 7B Instruct v0.3", "paramsB": 7.2, "layers": 32, "kvHeads": 8, "headDim": 128, "license": "Apache-2.0", "source": "hf:bartowski/Mistral-7B-Instruct-v0.3-GGUF"},
+    {"id": "gemma-2-9b-it", "name": "Gemma 2 9B", "paramsB": 9.2, "layers": 42, "kvHeads": 8, "headDim": 256, "license": "Gemma", "source": "hf:bartowski/gemma-2-9b-it-GGUF"},
+    {"id": "qwen2.5-14b-instruct", "name": "Qwen2.5 14B Instruct", "paramsB": 14.8, "layers": 48, "kvHeads": 8, "headDim": 128, "license": "Apache-2.0", "source": "hf:Qwen/Qwen2.5-14B-Instruct-GGUF"},
+    {"id": "llama-2-13b-chat", "name": "Llama 2 13B Chat", "paramsB": 13.0, "layers": 40, "kvHeads": 40, "headDim": 128, "license": "Llama 2", "source": "hf:TheBloke/Llama-2-13B-chat-GGUF"},
+    {"id": "qwen2.5-32b-instruct", "name": "Qwen2.5 32B Instruct", "paramsB": 32.8, "layers": 64, "kvHeads": 8, "headDim": 128, "license": "Apache-2.0", "source": "hf:Qwen/Qwen2.5-32B-Instruct-GGUF"},
+    {"id": "llama-3.1-70b-instruct", "name": "Llama 3.1 70B Instruct", "paramsB": 70.6, "layers": 80, "kvHeads": 8, "headDim": 128, "license": "Llama 3.1", "source": "hf:bartowski/Meta-Llama-3.1-70B-Instruct-GGUF"}
+  ]
+}

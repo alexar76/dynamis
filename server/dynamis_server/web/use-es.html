@@ -1,0 +1,19 @@
+<p>Llame a modelos en GPU compartidas con una API compatible con OpenAI. El chat de pago usa el saldo de ModelMarket. En el piloto opcional, el ejemplo funciona sin clave.</p>
+<p class="note">El relé y el proveedor elegido pueden leer la solicitud. Use texto de prueba público. No envíe credenciales, archivos privados ni datos personales al grupo público.</p>
+<h2>Probar un ejemplo público</h2>
+<p>Envíe un saludo fijo. En modo de pago, el ejemplo tiene un límite de 0,00005 USD.</p>
+<div id="paid-fields" hidden>
+  <label>Clave de API de ModelMarket<input id="api-key" type="password" maxlength="160" autocomplete="off" spellcheck="false"></label>
+  <label>ID del modelo de chat<input id="model-id" value="qwen2.5:7b" maxlength="256" spellcheck="false"></label>
+  <a href="https://modelmarket.dev/start">Obtener una clave o recargar saldo en ModelMarket</a>
+</div>
+<button type="button" disabled data-credentials="Introduzca una clave ModelMarket que empiece por aimk_ y el ID del modelo de chat." data-balance="Consulte su saldo en ModelMarket." id="try-example" data-wait="Esperando a un proveedor…" data-empty="El proveedor no devolvió texto. Inténtelo de nuevo o elija un modelo concreto." data-error="Ahora no hay una respuesta utilizable. Compruebe la disponibilidad o inténtelo más tarde.">Ejecutar el ejemplo</button>
+<pre id="answer" aria-live="polite" hidden></pre>
+<h2>Usar su cliente de API</h2>
+<pre><code>curl -fsS __BASE__/market/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $DYNAMIS_API_KEY" \
+  -H 'X-Max-Charge-Usd: 0.00005' \
+  -d '{"model":"qwen2.5:7b","messages":[{"role":"user","content":"Say hello."}],"max_tokens":32,"stream":false}'</code></pre>
+<p>Use <code>__BASE__/market/v1</code> como URL base y su clave de ModelMarket. Puede cambiar <code>qwen2.5:7b</code> por otro ID de la <a href="/market/v1/models">lista de modelos</a>. La API de pago devuelve la respuesta completa y un recibo firmado.</p>
+<p>Para pagar una llamada desde una cartera en Base, use <code>dynamis.chat.pack@v1</code> en <a href="https://modelmarket.dev/start">ModelMarket</a>. El precio y las instrucciones de pago llegan en la respuesta HTTP 402.</p>

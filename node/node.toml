@@ -1,0 +1,27 @@
+# DYNAMIS as a node of the AIMarket federation (aimarket node, aimarket-hub on PyPI). Docs: aimarket-hub docs/run-a-node.md
+# Pilot: every capability is free (price 0). Providers see the requests sent to them; the listing says so.
+name = "DYNAMIS GPU federation"
+url = "https://dynamis.modelmarket.dev"
+upstream = "http://server:8740"
+description = "Free pilot for chat and embeddings. Run available models on GPUs shared by approved providers."
+key_path = "data/node_signing_key"
+
+[[capability]]
+id = "dynamis.chat@v1"
+product = "dynamis-models"
+name = "Chat with a model on a shared GPU"
+description = "OpenAI-style chat completion served by an online provider that has the model (loaded first). Omit model to get any. Routed to the provider expected to finish soonest; when all are busy the answer is busy with freeInSec (or wait in line with max_wait_sec). Live load: https://dynamis.modelmarket.dev/v1/market/status. Text only; the provider sees the request."
+price_usd = 0
+method = "POST"
+path = "/v1/market/chat"
+input_schema = { type = "object", required = ["messages"], properties = { model = { type = "string", description = "a model id from GET https://dynamis.modelmarket.dev/v1/market/models" }, messages = { type = "array", items = { type = "object", properties = { role = { type = "string", enum = ["system", "user", "assistant"] }, content = { type = "string" } } } }, max_tokens = { type = "integer", minimum = 1, maximum = 4096 }, temperature = { type = "number", minimum = 0, maximum = 2 }, max_wait_sec = { type = "number", minimum = 0, maximum = 120, description = "how long you may wait in line when every provider is busy; default 0 = answer busy at once" } } }
+
+[[capability]]
+id = "dynamis.embed@v1"
+product = "dynamis-models"
+name = "Embeddings on a shared GPU"
+description = "OpenAI-style embeddings from an online provider's embedding model. Omit model to get any."
+price_usd = 0
+method = "POST"
+path = "/v1/market/embed"
+input_schema = { type = "object", required = ["input"], properties = { model = { type = "string" }, input = { oneOf = [{ type = "string" }, { type = "array", items = { type = "string" }, maxItems = 256 }] }, max_wait_sec = { type = "number", minimum = 0, maximum = 120 } } }

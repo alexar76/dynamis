@@ -1,0 +1,50 @@
+# DYNAMIS on one host: the server behind the host's TLS proxy, bound to localhost only.
+#   docker compose up -d --build
+# The proxy (nginx/Caddy) terminates TLS for dynamis.<your-domain> and forwards to 127.0.0.1:8740, WebSocket included.
+services:
+  server:
+    build: ./server
+    image: dynamis-server:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8740:8740"
+    environment:
+      DYNAMIS_PUBLIC_BASE: ${DYNAMIS_PUBLIC_BASE:-https://dynamis.modelmarket.dev}
+      # Our fee: share of the buyer price in basis points (1000 = 10 %). Unset in code = 0 for self-hosted servers.
+      DYNAMIS_FEE_BPS: ${DYNAMIS_FEE_BPS:-1000}
+      DYNAMIS_PILOT: ${DYNAMIS_PILOT:-1}
+      DYNAMIS_ADMIN_PASSWORD: ${DYNAMIS_ADMIN_PASSWORD:-}
+      DYNAMIS_TRUST_READER_TOKEN: ${DYNAMIS_TRUST_READER_TOKEN:-}
+      DYNAMIS_TRUSTED_INFERENCE_TOKEN: ${DYNAMIS_TRUSTED_INFERENCE_TOKEN:-}
+      DYNAMIS_MODELMARKET_SIGNER_PUBKEY: ${DYNAMIS_MODELMARKET_SIGNER_PUBKEY:-}
+      DYNAMIS_HESTIA_TOKEN_FILE: ${DYNAMIS_HESTIA_TOKEN_FILE:-}
+      DYNAMIS_HESTIA_PROVIDER_IDS: ${DYNAMIS_HESTIA_PROVIDER_IDS:-}
+      DYNAMIS_TRUST_FILE: /app/operator/trusted-providers.json
+      DYNAMIS_PROVIDER_IDS: ${DYNAMIS_PROVIDER_IDS:-}
+      DYNAMIS_PROVIDER_IDS_FILE: /app/config/provider-ids
+      DYNAMIS_SESSION_API_KEY: ${DYNAMIS_SESSION_API_KEY:-}
+      DYNAMIS_SESSION_MAX_MINUTES: ${DYNAMIS_SESSION_MAX_MINUTES:-30}
+    volumes:
+      # Agent builds and SHA256SUMS (clients/agent/build.sh), served at /download/.
+      - ./downloads:/app/downloads:ro
+      - ./config:/app/config:ro  # public IDs, one per line; update without restarting providers
+      - ./operator:/app/operator
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 512m
+
+  # The aimarket node: publishes the market capabilities of this server to the federation (modelmarket.dev).
+  node:
+    build: ./node
+    image: dynamis-node:local
+    restart: unless-stopped
+    depends_on: [server]
+    ports:
+      - "127.0.0.1:8741:9090"
+    volumes:
+      - ./node-data:/app/data          # the node's signing key: its identity in the federation, back it up
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 512m

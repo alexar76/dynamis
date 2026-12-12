@@ -1,0 +1,19 @@
+name: gpu_provider
+description: "AIMarket GPU provider: sell your graphics card to AI agents"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.5
+
+# Flutter SDK only: no third-party packages. Charts, gauges and translations are in lib/.
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
