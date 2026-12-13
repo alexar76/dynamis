@@ -12,9 +12,10 @@ Get-Content .\install-dynamis.ps1
 <pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
 less install-dynamis.sh
 sh install-dynamis.sh</code></pre></details>
-<h2>3. Obtenga la aprobación y compruebe que está en línea</h2>
-<p>El instalador muestra su ID público de proveedor. Comparta solo este ID con el operador del relé al que quiere unirse: para este relé, envíelo a <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a> con el asunto <code>DYNAMIS provider</code>. Tras la aprobación, el agente se vuelve a conectar solo. Busque su ID y sus modelos cargados en el <a href="/">catálogo de proveedores</a>. Puede pausar o reanudar el trabajo desde el panel local con <code>dynamis-agent -panel</code>.</p>
-<p class="note">Mantenga en privado la clave de identidad del agente y el token del panel local. El piloto no necesita dirección de cobro. Mantenga en marcha la aplicación de escritorio y el motor mientras atiende solicitudes.</p>
+<h2>3. Supere las comprobaciones, indique su cartera y cobre</h2>
+<p>El agente se conecta solo y aparece en periodo de prueba en el <a href="/">catálogo de proveedores</a>. Cada 15 minutos el relé le envía una comprobación breve: responder con un código aleatorio nuevo. Tras 3 aciertos queda <strong>verificado</strong> y empieza a recibir solicitudes de pago; 3 fallos seguidos lo retiran del enrutamiento hasta que vuelva a acertar. Los resultados son públicos en <a href="/v1/checks">/v1/checks</a>. La comprobación demuestra que su equipo responde; no puede demostrar qué pesos de modelo respondieron.</p>
+<p>Indique la cartera que recibe sus ganancias: <code>dynamis-agent -set -wallet 0xSuDirecciónBase</code> y reinicie el agente. Cada respuesta de pago abona su propia tarifa (la comisión de DYNAMIS se suma para el comprador). Consulte y retire sus ganancias en USDC en Base en la <a href="/earnings">página de ganancias</a>. Puede pausar o reanudar el trabajo desde el panel local con <code>dynamis-agent -panel</code>.</p>
+<p class="note">Mantenga en privado la clave de identidad del agente y el token del panel local. Su equipo lee las solicitudes que atiende: el agente solo las pasa a su motor local. Mantenga en marcha la aplicación de escritorio y el motor mientras atiende solicitudes. Preguntas: <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a>.</p>
 <h2>Dejar de compartir</h2>
 <p>Pause en el panel local para dejar el agente en marcha. Para detener el agente y desactivar su arranque, use los comandos de su sistema. Conserve el directorio de identidad si piensa volver a conectarse.</p>
 <ul>

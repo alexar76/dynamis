@@ -1,0 +1,215 @@
+# Notre entrepôt de modèles et les placements : qui peut faire quoi
+
+[English](store-and-placements.md) · [Русский](store-and-placements.ru.md) · [Español](store-and-placements.es.md) · [中文](store-and-placements.zh.md)
+
+Un relais DYNAMIS peut conserver des modèles dans son propre entrepôt et les placer sur les GPU des fournisseurs. Par
+défaut, l’un et l’autre fonctionnent à l’intérieur de l’écosystème d’un hub et sont fermés à tous les autres.
+
+## Par défaut
+
+- **Les placements ne vont qu’aux fournisseurs de l’écosystème de ce hub.** Ce sont les fournisseurs que l’opérateur
+  du relais a marqués comme fiables sur la page `/admin` du relais. Les autres fournisseurs, y compris les nouveaux en
+  période d’essai, ne reçoivent aucun placement.
+- **L’opérateur peut ouvrir les placements à tout fournisseur** avec `DYNAMIS_PLACEMENT_SCOPE=open`. C’est un choix
+  délibéré, pas le réglage par défaut.
+- **La décision reste au propriétaire de l’ordinateur.** Un placement n’atteint un ordinateur que si son agent tourne
+  avec `-accept-placements on` et déclare son isolement avec `-isolation machine`, `vm` ou `user` (agent 0.2.1 ou plus
+  récent). Les installateurs isolés le configurent ; voir [isolated-provider.md](isolated-provider.md) (en anglais).
+
+## Qui voit l’entrepôt
+
+- **Seulement son propre relais, et l’opérateur via `/admin`.** Lister les modèles et lire leurs manifestes exige le
+  jeton d’administration de l’entrepôt. Le relais détient ce jeton ; il n’est jamais publié.
+- **Les fichiers de modèle exigent un jeton de placement.** Le relais en émet un pour un modèle et un fournisseur,
+  valable 6 heures au plus. Les versions précédentes pouvaient marquer un modèle comme public ; cette option n’existe
+  plus.
+- **Public :** seulement la clé publique de signature de l’entrepôt (`/store/v1/key`), avec laquelle les fournisseurs
+  vérifient les manifestes, et une réponse d’état d’une ligne.
+
+## Comment un modèle entre dans l’entrepôt
+
+Un modèle n’entre dans l’entrepôt qu’avec l’approbation de l’opérateur sur `/admin`. La page est protégée par le mot
+de passe de l’opérateur.
+
+1. **Inspecter.** L’opérateur saisit un dépôt Hugging Face, par exemple `Qwen/Qwen2.5-0.5B-Instruct-GGUF`. L’entrepôt
+   lit la fiche du modèle et la liste des fichiers : le commit, la licence, si le modèle est à accès restreint, ainsi
+   que la taille et le type de chaque fichier. **Aucun fichier de modèle n’est téléchargé** ; le texte de la licence est lu pour sa vérification (ci-dessous). Pour chaque fichier de poids, la page indique
+   la mémoire GPU nécessaire et le nombre de GPU de l’écosystème où il tient.
+2. **Approuver.** L’opérateur choisit un fichier de poids et les fichiers supplémentaires voulus, nomme le modèle et
+   confirme la licence.
+3. **Télécharger.** L’entrepôt télécharge exactement ces fichiers au commit inspecté. Il vérifie chaque fichier contre
+   l’enregistrement de Hugging Face lui-même (le SHA-256 LFS, ou le hachage git blob pour les petits fichiers), fixe
+   chaque fichier par SHA-256 et signe le manifeste avec sa clé. Le manifeste indique qui l’a approuvé et quand.
+
+Ce que l’entrepôt refuse :
+- **Les formats pickle** (`.bin`, `.pt`, `.pth`, `.ckpt`, `.pkl` et similaires) : ils exécutent du code au chargement.
+- **Les modèles à accès restreint sans accès :** ils ne se téléchargent que si le compte Hugging Face de l’entrepôt a
+  accepté les conditions et que son jeton est configuré.
+
+**Rien d’autre ne peut ajouter un modèle.** Ni un fournisseur, ni un acheteur, ni le relais de lui-même. L’ancien
+appel de téléchargement direct répond `410`.
+
+## Ce que les fournisseurs peuvent et ne peuvent pas faire
+
+**Les fournisseurs peuvent :**
+- autoriser ou refuser les placements, choisir leur isolement et limiter le disque réservé aux modèles ;
+- recevoir des modèles de cet entrepôt uniquement. L’agent vérifie la signature de l’entrepôt et le SHA-256 de chaque
+  fichier avant que son moteur ne voie le fichier ;
+- retirer un modèle placé.
+
+**Les fournisseurs ne peuvent pas :**
+- ajouter des modèles à l’entrepôt, ni lancer via DYNAMIS un téléchargement depuis Hugging Face ;
+- lister l’entrepôt ;
+- obtenir un modèle qui ne leur a pas été placé.
+
+Le moteur d’un fournisseur peut toujours exécuter des modèles que son propriétaire y a installés hors de DYNAMIS. Ce
+sont les modèles du propriétaire, pas des placements. Avec `-placed-only on`, l’agent ne sert que les modèles placés.
+
+## Les réponses se vendent dans la fédération, les modèles restent à l’intérieur
+
+- **Réponses.** Les capacités d’inférence LLM restent visibles et appelables dans toute la fédération, comme avant,
+  selon le réglage de référencement dans la fédération déjà en place.
+- **Modèles.** Les fichiers de modèle ne quittent jamais le périmètre de ce hub.
+- **Modèles placés.** Un modèle placé ne sert des acheteurs extérieurs que si l’opérateur a autorisé la vente de ses
+  réponses au vu de sa licence (ci-dessous). Sinon, il ne sert que ce hub.
+
+## La vérification de licence avant approbation
+
+Quand l’opérateur inspecte un modèle, deux vérifications lisent sa licence.
+
+1. **Règles.** Les règles lisent l’identifiant de la licence. Les licences permissives (`apache-2.0`, `mit` et autres)
+   autorisent la vente. Les licences communautaires (Llama, Gemma, Qwen) l’autorisent à leurs propres conditions. Les
+   identifiants ou noms indiquant un usage non commercial ou de recherche (`*-nc`, « research licence ») l’interdisent.
+   Le reste est « incertain ».
+2. **Analyseur.** L’analyseur lit le texte de la licence et répond autorisé, non autorisé ou incertain, avec ses
+   raisons et les clauses sur lesquelles il s’appuie.
+   - C’est n’importe quel service compatible OpenAI défini sur `/admin` : URL de base, modèle et clé d’API. DeepSeek
+     par défaut.
+   - La clé reste sur le relais et n’est montrée que masquée.
+   - On peut le désactiver, et « Appel d’essai » vérifie un autre fournisseur sans l’enregistrer.
+   - Seul le texte public de la licence lui est envoyé.
+
+Si l’une des deux répond non autorisé, le verdict est non autorisé : un analyseur qui n’a pas vu le texte de la licence ne peut pas lever un identifiant marquant un usage non commercial. Les deux vérifications sont des conseils. L’opérateur décide, modèle par modèle :
+
+| Décision | Effet |
+|---|---|
+| **vendre** | Le modèle est placé et ses réponses sont vendues sur le marché ouvert. |
+| **interne** | Le modèle est placé pour ce hub seulement et jamais proposé à la vente à l’extérieur. |
+| **bloqué** | Le modèle n’est pas placé. |
+
+Par défaut, la décision suit le verdict : **vendre** si la vente est autorisée, **bloqué** sinon. L’opérateur peut la
+changer à tout moment. Chaque décision est journalisée avec l’heure et l’adresse.
+
+## La vérification de structure
+
+L’entrepôt vérifie chaque fichier GGUF avant de signer le manifeste. Un fichier qui échoue n’est pas conservé. La
+vérification lit l’en-tête en bornant chaque compteur, longueur de chaîne et décalage de tenseur, et repère donc les
+fichiers malformés du genre qui faisait planter les analyseurs GGUF. Elle refuse aussi un modèle de chat intégré qui
+cherche à atteindre du code, par exemple `__globals__` ou `popen` : c’est le schéma d’évasion du bac à sable Jinja de
+CVE-2024-34359.
+
+La vérification ne charge pas le modèle dans un moteur. Un chargement d’essai dans un bac à sable est prévu.
+
+## Accès à l’administration et journal
+
+- **Adresses autorisées.** `/admin` et tous les appels d’opérateur peuvent être limités à une liste d’adresses ou de
+  réseaux définie sur `/admin`. Une liste vide signifie n’importe quelle adresse. La liste garde toujours l’adresse de
+  la personne qui l’enregistre.
+- **Journal.** Les approbations, décisions de vente, réglages, placements et suppressions sont journalisés avec
+  l’heure et l’adresse, et le journal est affiché sur `/admin`.
+
+## Ce qui protège un fournisseur qui accepte des placements (agent 0.2.3)
+
+- **Seulement l’entrepôt de ce hub.** L’agent n’accepte un placement que s’il est signé par la clé d’entrepôt fixée
+  dans sa compilation, et seulement depuis l’hôte même de ce relais. Les clés et adresses d’entrepôt que le
+  propriétaire liste dans les réglages de l’agent ne comptent plus. Les agents jusqu’à la 0.2.2 les acceptaient
+  encore.
+- **Notre modèle de chat.** L’entrepôt détecte la famille de modèle de chat (ChatML, Llama 3, Mistral, Gemma) et la
+  signe dans le manifeste. L’agent crée le modèle avec son propre modèle de chat vérifié, si bien que celui intégré au
+  fichier n’est jamais utilisé. Une famille inconnue est refusée. Un Ollama récent peut encore choisir le modèle de chat
+  intégré au GGUF plutôt que celui du modèle (constaté sur 0.40.22). Les installateurs isolés démarrent donc le moteur
+  avec `OLLAMA_GO_TEMPLATE=1`, et depuis la 0.2.5 l’agent demande au moteur quel modèle de chat il a choisi
+  (`/api/show`, `template_source`). Si ce n’est pas le nôtre, il retire le modèle.
+- **Qwen3 et Qwen3.5** (agent 0.2.10 ou plus récent). Un modèle de chat ChatML capable de raisonner dans un bloc
+  `<think>` forme sa propre famille, `qwen3`. Le modèle de l’agent ouvre la réponse par un bloc `<think>` vide, la
+  manière de Qwen lui-même de couper le raisonnement : sans lui, Qwen3.5-9B a passé 200 jetons à raisonner avant une
+  réponse d’un mot. Les agents plus anciens refusent cette famille.
+- **Modèles d’embeddings** (agent 0.2.9 ou plus récent). Le dépôt signe le type sous lequel le modèle a été approuvé.
+  Un modèle d’embeddings ne converse pas : il n’a pas de modèle de conversation et son manifeste ne peut pas en nommer un.
+  Avant de l’annoncer, l’agent demande au moteur un embedding au lieu d’un jeton et l’annonce comme modèle d’embeddings.
+- **Version minimale du moteur.** Les placements ne tournent que sur Ollama 0.17.1 ou plus récent : la CVE-2026-7482,
+  une lecture hors limites du tas lors de l’analyse des tenseurs GGUF, y est corrigée, et la 0.1.46 a corrigé la
+  CVE-2024-39720. Aucun placement sur LM Studio. L’agent ne peut pas vérifier son runtime llama.cpp, et les CVE
+  récentes de l’analyseur GGUF de llama.cpp (CVE-2026-131828, CVE-2026-131830) n’indiquent aucune version corrigée. La
+  vérification de structure de l’entrepôt arrête d’abord cette classe de défauts.
+- **Fichiers.** Aucun chemin absolu ni avec `..`. Chaque fichier doit atterrir dans le dossier de son modèle. Il y a
+  des plafonds de 64 Go par fichier et de 128 Go par modèle.
+- **Plantages.** L’agent demande un jeton avant d’annoncer un modèle placé. Un modèle que le moteur ne peut pas
+  exécuter est retiré aussitôt. Un plantage pendant le service d’un modèle placé retire le placement et le signale au
+  relais.
+- **Installations isolées, chacune en une commande.**
+
+  | Système | Ce qui tourne et où | Niveau |
+  |---|---|---|
+  | Linux | services systemd sous des comptes créés par systemd (`user`) | un compte séparé plus un bac à sable de fichiers et de périphériques |
+  | macOS | moteur et agent dans un bac à sable dans votre compte (`sandbox`) | à peu près un compte séparé, plus faible qu’une VM |
+  | Windows | un service sous son propre compte virtuel, avec un SID à écriture restreinte et une règle de pare-feu (`user`) | un compte séparé |
+
+  Aucune ne touche à votre propre Ollama, LM Studio, WSL ou Docker. Voir [isolated-provider.md](isolated-provider.md)
+  (en anglais).
+
+## Qui signe un modèle placé (agent 0.2.4)
+
+Deux signatures, depuis deux endroits :
+
+1. **L’entrepôt** vérifie les fichiers auprès de Hugging Face, contrôle la structure GGUF et signe le manifeste avec sa
+   propre clé. Cette clé est sur le serveur. Après l’approbation d’un administrateur et ces contrôles, le modèle est
+   **en attente de signature**. Le relais ne place rien qui soit en attente de signature.
+2. **Le propriétaire** signe sur son propre Mac, avec une clé de signature des modèles qui n’existe que là et dans une
+   copie de sauvegarde sur le disque du propriétaire. La commande `dynamis-store sign`
+   ([clients/store-sign](../clients/store-sign/README.md)) :
+   - liste les modèles en attente (dépôt, commit, taille, SHA-256 de chaque fichier, licence, famille de modèle de chat,
+     contrôle de structure) ;
+   - déduit tout des octets signés par l’entrepôt, et non de ce que dit le serveur ;
+   - vérifie chaque fichier auprès de Hugging Face directement depuis le Mac, au commit du manifeste : elle compare le
+     SHA-256 et la taille LFS, et télécharge et hache les petits fichiers. Le moindre écart, un fichier absent, une
+     autre licence sur la fiche du modèle, l’absence de famille de modèle de chat ou de contrôle de structure empêche la
+     signature ;
+   - demande o/n pour chaque modèle et envoie la signature par le point d’administration authentifié du relais.
+
+L’agent 0.2.4 ne place un modèle qu’avec les deux signatures. La clé publique du propriétaire est fixée dans la
+compilation de l’agent, et la version elle-même est signée avec la clé de version hors ligne du propriétaire. La
+signature de l’entrepôt seule ne suffit plus.
+
+**Ce qu’un serveur compromis peut encore faire :**
+- refuser, retarder ou retirer des placements, et voir quel fournisseur sert quel modèle ;
+- lire les requêtes du niveau provider-visible pendant qu’il les achemine, comme avant. Les requêtes scellées restent
+  scellées ;
+- placer sur les agents 0.2.3 et antérieurs tout ce que sa propre clé signe, car ces agents ne vérifient que la clé de
+  l’entrepôt. Les fournisseurs doivent passer à 0.2.4 ;
+- placer un modèle que le propriétaire a signé une fois puis retiré de l’entrepôt. Il n’y a pas encore de liste de
+  révocation, donc ces fichiers se retirent des fournisseurs par un retrait de placement.
+
+**Ce qu’il ne peut pas faire avec l’agent 0.2.4 :**
+- faire exécuter à un fournisseur un modèle, un fichier ou une liste de fichiers que le propriétaire n’a pas signés :
+  le SHA-256 de chaque fichier est dans le manifeste signé et l’agent vérifie chacun ;
+- changer la famille de modèle de chat, le commit source ou la licence d’un modèle signé ;
+- contrefaire la signature du propriétaire : la clé n’est sur aucun serveur ;
+- remplacer l’agent : les versions sont signées avec la clé de version hors ligne.
+
+## Niveaux de confidentialité
+
+Inchangés ; voir [private-models.md](private-models.md) (en anglais).
+- **provider-visible :** le fournisseur peut lire les requêtes qu’il traite.
+- **Scellé de bout en bout :** le relais ne peut pas lire la requête, le fournisseur le peut.
+- **confidential :** une VM AMD SEV-SNP attestée avec un GPU NVIDIA de calcul confidentiel. Aucun fournisseur n’a
+  encore ce niveau.
+
+## La page d’administration
+
+`https://<relais>/admin`, protégée par le mot de passe de l’opérateur. L’opérateur définit lui-même le mot de passe
+dans les réglages d’opérateur du relais (`DYNAMIS_ADMIN_PASSWORD`).
+
+- **Fournisseurs :** faire confiance à un GPU (il entre ainsi dans l’écosystème) et choisir qui peut l’utiliser.
+- **Modèles :** inspecter, approuver et suivre un téléchargement ; supprimer un modèle de l’entrepôt.
+- **Placements :** placer un modèle sur un GPU de l’écosystème qui accepte les placements, suivre son état, le retirer.

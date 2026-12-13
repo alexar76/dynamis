@@ -219,7 +219,8 @@ def test_paid_chat_quotes_a_rated_provider_and_keeps_hub_auth_out_of_the_tunnel(
         assert c.post(path + "/complete", json=envelope).status_code == 404
         quote = c.post(path + "/quote", json=envelope).json()
         assert quote["provider"] == pid and quote["max_tokens"] == 80 and quote["rate_micro_usd"] > 0
-        assert quote["wallet"] == wallet
+        assert quote["wallet"] == wallet and quote["provider_rate_micro_usd"] == 100_000
+        assert quote["provider_rate_micro_usd"] <= quote["rate_micro_usd"]
         assert c.post(path + "/quote", json=envelope).status_code == 409
         envelope = signed("complete", {"quote": quote, "request": body})
         assert c.post(path + "/complete", json=envelope).is_success
@@ -598,7 +599,7 @@ def test_onboarding_pages_and_search_metadata(monkeypatch):
         assert "Invoke-WebRequest" in c.get("/share").text
         assert "sitemap.xml" in c.get("/robots.txt").text
         sitemap = ElementTree.fromstring(c.get("/sitemap.xml").content)
-        assert sorted(c.text for node in sitemap for c in node) == sorted("https://dynamis.example"+p for p in ["/", *pages])
+        assert sorted(c.text for node in sitemap for c in node) == sorted("https://dynamis.example"+p for p in ["/", *pages, "/earnings"])
 
 
 def test_public_read_only_facts_are_readable_from_other_origins_and_nothing_else():

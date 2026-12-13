@@ -13,6 +13,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import governance
+
 WEB = Path(__file__).parent / "web"
 PROVIDER_ID = re.compile(r"p[0-9a-f]{20}")
 PRIVATE_HEADERS = {
@@ -127,17 +129,25 @@ def operator_router(online: Callable, enrolled: Callable[[str], bool]) -> APIRou
     router = APIRouter(include_in_schema=False)
 
     def password(request: Request) -> None:
+        governance.require_admin_network(request)
         _require_token(request, "DYNAMIS_ADMIN_PASSWORD")
 
     @router.get("/admin")
-    async def panel():
+    async def panel(request: Request):
+        governance.require_admin_network(request)
         if not os.environ.get("DYNAMIS_ADMIN_PASSWORD"):
             raise HTTPException(404, "Operator access is not configured")
         return FileResponse(WEB / "admin.html", media_type="text/html", headers=PRIVATE_HEADERS)
 
     @router.get("/admin.js")
-    async def panel_script():
+    async def panel_script(request: Request):
+        governance.require_admin_network(request)
         return FileResponse(WEB / "admin.js", media_type="text/javascript", headers=PRIVATE_HEADERS)
+
+    @router.get("/admin-models.js")
+    async def models_script(request: Request):
+        governance.require_admin_network(request)
+        return FileResponse(WEB / "admin-models.js", media_type="text/javascript", headers=PRIVATE_HEADERS)
 
     @router.get("/v1/operator/providers", dependencies=[Depends(password)])
     async def providers():

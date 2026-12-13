@@ -39,6 +39,9 @@ ssh -N -L 7841:127.0.0.1:7841 user@provider-host
 # 然后在提供方电脑上运行：dynamis-agent -panel   并打开它打印的链接
 ```
 
+隔离代理（使用 `--isolated` 或 `-Isolated` 安装）有自己的目录，面板在 127.0.0.1:7842，因此 `-panel` 需要同时设置这两个变量，
+SSH 隧道也使用 7842。各系统的具体命令见[隔离提供方指南](../../docs/isolated-provider.zh.md#命令)；安装程序也会打印这些命令。
+
 ## 它接受什么
 
 ```mermaid

@@ -12,9 +12,10 @@ Get-Content .\install-dynamis.ps1
 <pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
 less install-dynamis.sh
 sh install-dynamis.sh</code></pre></details>
-<h2>3. Approve the provider and check that it is online</h2>
-<p>The installer prints your public provider ID. Share only this ID with the operator of the relay you want to join: for this relay, email it to <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a> with the subject <code>DYNAMIS provider</code>. After approval, the agent reconnects on its own. Check the <a href="/">provider catalogue</a> for your ID and loaded models. You can pause or resume work from the local panel with <code>dynamis-agent -panel</code>.</p>
-<p class="note">Keep the agent identity key and the local panel token private. The pilot needs no payout address. Keep the desktop app and engine running while serving requests.</p>
+<h2>3. Pass the checks, set your wallet and get paid</h2>
+<p>The agent connects by itself and appears in the <a href="/">provider catalogue</a> on probation. The relay sends it a short check every 15 minutes: reply with a fresh random code. After 3 passes it is <strong>verified</strong> and starts receiving paid requests; 3 failures in a row take it out of routing until it passes again. Results are public at <a href="/v1/checks">/v1/checks</a>. The check proves your machine answers; it cannot prove which model weights answered.</p>
+<p>Set the wallet that receives your earnings: <code>dynamis-agent -set -wallet 0xYourBaseAddress</code>, then restart the agent. Each paid answer credits your own tariff (the DYNAMIS fee is added on top for the buyer). See and withdraw your earnings as USDC on Base on the <a href="/earnings">earnings page</a>. You can pause or resume work from the local panel with <code>dynamis-agent -panel</code>.</p>
+<p class="note">Keep the agent identity key and the local panel token private. Your machine reads the prompts it serves: the agent forwards them only to your local engine. Keep the desktop app and engine running while serving requests. Questions: <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a>.</p>
 <h2>Stop sharing</h2>
 <p>Pause in the local panel to keep the agent running. To stop the agent and disable startup, use the commands for your system. Leave the identity directory in place if you plan to reconnect.</p>
 <ul>

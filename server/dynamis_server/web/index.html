@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OpenAI-compatible inference on shared GPUs | DYNAMIS</title>
-<meta name="description" content="Run chat completions and embeddings on shared GPUs via the DYNAMIS API, or connect your Ollama or LM Studio machine to the free pilot.">
+<meta name="description" content="Run chat completions and embeddings on shared GPUs via the DYNAMIS API, or connect your Ollama or LM Studio machine and earn from paid calls.">
 <link rel="canonical" href="__CANONICAL__">
 <meta property="og:type" content="website">
 <meta property="og:url" content="__CANONICAL__">
 <meta property="og:title" content="OpenAI-compatible inference on shared GPUs | DYNAMIS">
-<meta property="og:description" content="Try chat and embeddings on a shared GPU, or connect your model engine. Free pilot.">
+<meta property="og:description" content="Try chat and embeddings on a shared GPU, or connect your model engine and get paid per answer.">
 <link rel="stylesheet" href="/catalogue.css">
 </head>
 <body>
@@ -26,7 +26,7 @@
         <a class="cta primary" id="use-link" href="/use">Try the API</a>
         <a class="cta" id="share-link" href="/share">Connect a GPU</a>
       </div>
-      <small class="note" data-i="privacy">Free pilot. The relay and provider can see your prompts. Use public test data.</small>
+      <small class="note" data-i="privacy">Chat is billed to your ModelMarket balance per output token. Providers can read submitted prompts.</small>
     </div>
     <div class="hero-visual" aria-hidden="true">
       <div class="orbit"><i></i></div>
@@ -44,7 +44,7 @@
   <div class="grid" id="providers" aria-live="polite">Loading the provider catalogue…</div>
   <noscript><p><a href="/v1/providers">Read the live provider catalogue as JSON</a>.</p></noscript>
 </main>
-<footer><span data-i="foot"></span> · <a href="/v1/providers">/v1/providers</a> · <a href="/v1/registry">/v1/registry</a> · <a href="https://modelmarket.dev">modelmarket.dev</a></footer>
+<footer><span data-i="foot"></span> · <a href="/earnings">Provider earnings</a> · <span id="market-totals"></span> · <a href="/v1/providers">/v1/providers</a> · <a href="/v1/registry">/v1/registry</a> · <a href="https://modelmarket.dev">modelmarket.dev</a></footer>
 <script src="/site.js" defer></script>
 </body>
 </html>

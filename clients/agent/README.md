@@ -39,6 +39,10 @@ ssh -N -L 7841:127.0.0.1:7841 user@provider-host
 # then, on the provider host: dynamis-agent -panel   and open the link it prints
 ```
 
+An isolated agent (installed with `--isolated` or `-Isolated`) has its own home and its panel on 127.0.0.1:7842, so
+`-panel` needs both set, and the tunnel uses 7842. The exact commands for each system are in the
+[isolated provider guide](../../docs/isolated-provider.md#commands-at-a-glance); the installers print them too.
+
 ## What it accepts
 
 ```mermaid

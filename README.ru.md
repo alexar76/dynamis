@@ -125,6 +125,50 @@ curl -fsS https://dynamis.modelmarket.dev/market/v1/chat/completions \
 
 На Windows запустите установщик с `-UpdateOnly -WarmModel qwen2.5:7b`, чтобы включить прогрев установленной модели. Когда Ollama готова и свободна, Dynamis загружает модель локально и сразу сообщает обновлённый статус релею. Прогрев учитывает паузу, рабочие часы и настройки контекста Ollama. Уже загруженные модели остаются в приоритете. `-WarmModel off` отключает прогрев, а обновление без этого параметра сохраняет настройку.
 
+### Команды
+
+Обычный поставщик делится тем движком, который у вас уже работает. Повторный запуск установщика обновляет агента.
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh     # macOS, Linux: установка или обновление
+~/.dynamis/bin/dynamis-agent -panel                             # панель
+```
+
+```powershell
+irm https://dynamis.modelmarket.dev/install.ps1 | iex           # Windows: установка или обновление
+& "$env:LOCALAPPDATA\Dynamis\dynamis-agent.exe" -panel           # панель
+```
+
+### Изолированный поставщик (модели из нашего хранилища)
+
+Поставщик, который принимает размещения из нашего хранилища моделей, запускает эти файлы в отдельной изолированной установке: свой Ollama на 127.0.0.1:11435 и второй агент с панелью на 127.0.0.1:7842, поэтому обычный агент на том же компьютере остаётся на 7841. Ваши собственные Ollama, LM Studio и агент не затрагиваются.
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh -s -- --isolated        # macOS (без sudo)
+DYNAMIS_HOME=$HOME/.dynamis-isolated/agent DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  $HOME/.dynamis-isolated/bin/dynamis-agent -panel                                 # панель
+
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sudo sh -s -- --isolated   # Linux
+sudo DYNAMIS_HOME=/var/lib/private/dynamis DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  /opt/dynamis/bin/dynamis-agent -panel                                            # панель
+```
+
+```powershell
+# Windows, PowerShell от администратора
+& ([scriptblock]::Create((irm https://dynamis.modelmarket.dev/install.ps1))) -Isolated
+$env:DYNAMIS_HOME="$env:ProgramData\Dynamis\agent"; $env:DYNAMIS_PANEL_ADDR='127.0.0.1:7842'; & "$env:ProgramData\Dynamis\bin\dynamis-agent.exe" -panel
+```
+
+Удаление, вариант через WSL2, что изоляция защищает и что нет: [руководство по изолированному поставщику](docs/isolated-provider.ru.md). Команды панели для Linux и Windows на этих системах ещё не запускались; команды для macOS выполнены 13.12.2026.
+
+## Наши модели
+
+Модель попадает в собственное хранилище релея, только когда оператор одобрит её на странице `/admin`. Сначала идёт
+проверка репозитория Hugging Face без скачивания, затем одобрение выбранных файлов. Хранилище закрепляет каждый файл
+по SHA-256 и обслуживает только свой релей. По умолчанию размещения уходят лишь поставщикам из экосистемы этого хаба
+(доверенным GPU оператора) и только с согласия владельца компьютера. Кто что может:
+[docs/store-and-placements.ru.md](docs/store-and-placements.ru.md).
+
 ## Запустить ретранслятор
 
 - Выполните `docker compose up -d --build` в этом каталоге. Прилагаемый файл Compose привязывает оба порта к loopback. Завершайте TLS на обратном прокси и используйте шаблон Nginx из `deploy/nginx/`. Задайте `DYNAMIS_PUBLIC_BASE` — канонический адрес HTTPS.

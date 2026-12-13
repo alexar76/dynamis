@@ -2,14 +2,14 @@
 name = "DYNAMIS GPU federation"
 url = "https://dynamis.modelmarket.dev"
 upstream = "http://server:8740"
-description = "Live GPU availability. Paid chat is served at https://dynamis.modelmarket.dev/market/v1/chat/completions using a ModelMarket balance."
+description = "Live GPU availability on the DYNAMIS market. Buy one chat answer from any federation hub as dynamis.chat.pack@v1 (product dynamis-models, x402 USDC on Base, listed by modelmarket.dev), or call https://dynamis.modelmarket.dev/market/v1/chat/completions with a ModelMarket balance. Only providers that accept outside buyers and pass the relay's spot checks serve these calls."
 key_path = "data/node_signing_key"
 
 [[capability]]
 id = "dynamis.status@v1"
 product = "dynamis-models"
 name = "Check live Dynamis model availability"
-description = "Models available now, provider counts and wait times. To run chat, use the direct paid API at https://dynamis.modelmarket.dev/market/v1/chat/completions."
+description = "Models available now, provider counts and wait times. To run chat, buy dynamis.chat.pack@v1 (dynamis-models) through any federation hub, or use the direct paid API at https://dynamis.modelmarket.dev/market/v1/chat/completions."
 price_usd = 0
 method = "GET"
 path = "/v1/market/status"

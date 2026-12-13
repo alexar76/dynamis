@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provider earnings | DYNAMIS</title>
+<meta name="description" content="See what your DYNAMIS GPU earned and withdraw it as USDC on Base to the wallet your agent announces.">
+<link rel="canonical" href="https://dynamis.modelmarket.dev/earnings">
+<link rel="stylesheet" href="/catalogue.css">
+<style>
+.steps{max-width:760px}.steps li{margin:6px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:12px 0}
+input{padding:8px 10px;border-radius:8px;border:1px solid var(--line,#333d48);background:transparent;color:inherit;font:inherit;min-width:12em}
+button.cta{cursor:pointer;border:none;font:inherit}button:disabled{opacity:.5;cursor:default}
+#status{min-height:1.6em}#key{overflow-wrap:anywhere}table{border-collapse:collapse;margin-top:10px}td,th{padding:4px 10px;text-align:left}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>DYNAMIS</a>
+  <select id="lang" aria-label="Language"><option value="en">English</option><option value="ru">Русский</option></select>
+</header>
+<main>
+  <h1 data-i="title">Provider earnings</h1>
+  <p data-i="intro">Every paid chat answered by your GPU credits your tariff to the wallet your agent announces. The DYNAMIS fee is added on top for the buyer; your price is what you get. Earnings from buyers who paid with Base USDC can be withdrawn as USDC on Base. Credits from free grants stay as ModelMarket balance.</p>
+  <ol class="steps">
+    <li data-i="s1">Set the payout wallet in your agent once: <code>dynamis-agent -set -wallet 0xYourAddress</code>, then restart it.</li>
+    <li data-i="s2">Connect the same wallet here and sign one message. It proves the wallet is yours and gives you the account key. Signing costs nothing and moves no money.</li>
+    <li data-i="s3">Withdraw: the amount goes to that wallet only, sent by ModelMarket's payout worker within a few minutes.</li>
+  </ol>
+  <div class="row"><button class="cta primary" id="connect" data-i="connect">Connect wallet and sign</button></div>
+  <p id="status" class="note" aria-live="polite"></p>
+  <section id="account" hidden>
+    <div class="stats">
+      <div class="stat"><div class="v" id="earned">—</div><div class="l" data-i="earned">USD credited</div></div>
+      <div class="stat"><div class="v" id="withdrawable">—</div><div class="l" data-i="withdrawable">USDC withdrawable</div></div>
+    </div>
+    <p class="note"><span data-i="keynote">Account key (shown once, keep it to use the API; signing again replaces it):</span> <code id="key"></code></p>
+    <div class="row">
+      <label for="amount" data-i="amount">Amount, USDC</label>
+      <input id="amount" inputmode="decimal" autocomplete="off">
+      <button class="cta" id="withdraw" data-i="withdraw">Withdraw to my wallet</button>
+    </div>
+    <table id="history"></table>
+  </section>
+  <h2 data-i="api">Without a browser wallet</h2>
+  <p data-i="apinote">The same steps over HTTP (sign the returned message with any wallet that supports EIP-191 personal_sign):</p>
+<pre>curl "https://dynamis.modelmarket.dev/v1/earnings/message?wallet=0xYourAddress"
+curl -X POST https://dynamis.modelmarket.dev/v1/earnings/key -H 'Content-Type: application/json' \
+  -d '{"wallet":"0xYourAddress","issued_at":ISSUED_AT,"signature":"0x..."}'</pre>
+  <p class="note"><span data-i="market">Market so far:</span> <span id="totals">—</span></p>
+</main>
+<footer><a href="/">DYNAMIS</a> · <a href="/share">Connect a GPU</a> · <a href="https://modelmarket.dev">modelmarket.dev</a></footer>
+<script src="/earnings.js" defer></script>
+</body>
+</html>

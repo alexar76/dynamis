@@ -157,6 +157,7 @@ login.addEventListener("submit", async (event) => {
     await refresh();
     login.hidden = true;
     operator.hidden = false;
+    document.dispatchEvent(new Event("dynamis:login"));
   } catch (error) {
     token = "";
     loginStatus.textContent = error.message;

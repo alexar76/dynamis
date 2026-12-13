@@ -11,10 +11,11 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request as UpstreamRequest, build_opener
 
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
+
+from . import hybrid
 
 HUB_URL = "https://modelmarket.dev/ai-market/v2/dynamis/chat/completions"
 AUDIENCE = "https://dynamis.modelmarket.dev/v1/internal/billing/chat"
@@ -43,12 +44,10 @@ def verified_body(envelope: dict, action: str) -> dict:
             or type(issued) is not int or abs(now - issued) > SIGNATURE_WINDOW
             or not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce)):
         raise HTTPException(404, "unknown endpoint")
-    try:
-        canonical = json.dumps({k: v for k, v in envelope.items() if k != "signature"},
-                               sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
-        key.verify(base64.b64decode(signature["value"], validate=True), canonical)
-    except (KeyError, TypeError, ValueError, InvalidSignature):
-        raise HTTPException(404, "unknown endpoint") from None
+    ed_b64 = os.environ.get("DYNAMIS_MODELMARKET_SIGNER_PUBKEY", "")
+    pq_b64 = os.environ.get("DYNAMIS_MODELMARKET_SIGNER_PQ_PUBKEY", "")  # pinned: both halves must verify
+    if not hybrid.verify(signature, hybrid.canonical(envelope), ed_b64, pq_b64):
+        raise HTTPException(404, "unknown endpoint")
     for spent in [spent for spent, expiry in _seen.items() if expiry < now]:
         del _seen[spent]
     if nonce in _seen:

@@ -103,7 +103,7 @@ func cli(status, pause, resume, panel bool) bool {
 		url := panelURL()
 		if err := openBrowser(url); err != nil {
 			fmt.Println("DYNAMIS: no browser on this computer. From your own computer:")
-			fmt.Println("  ssh -N -L 7841:127.0.0.1:7841 <this host>")
+			fmt.Println("  " + sshTunnelHint(localAddr))
 			fmt.Println("then open there:")
 		} else {
 			fmt.Println("DYNAMIS: the panel opens in the browser; if it does not, open:")
@@ -112,6 +112,15 @@ func cli(status, pause, resume, panel bool) bool {
 		return true
 	}
 	return false
+}
+
+// sshTunnelHint names the panel's own port: 7842 for an isolated agent, not the default 7841.
+func sshTunnelHint(addr string) string {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		port = "7841"
+	}
+	return "ssh -N -L " + port + ":127.0.0.1:" + port + " <this host>"
 }
 
 func orNone(v any) any {

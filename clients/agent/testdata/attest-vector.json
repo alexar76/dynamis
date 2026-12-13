@@ -1,0 +1,13 @@
+{
+ "key": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+ "label": "m/model.gguf",
+ "plainSha256": "489acddb4090d3834d7691cdfd63b9c689d3e067d016eabc224c8528d4eb8021",
+ "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+ "publicKey": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+ "models": [
+  "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "sha256:abababababababababababababababababababababababababababababababab"
+ ],
+ "binding": "b27790ab3d05e327ec976325ee475a4220480c043576575228960962f4003d8e229ef9bb9d934b57e837abfc292d89d95786958d721e0c4df90d94407bc48c0e",
+ "gpuNonce": "2c298eb88ddb7342576661b84fba1bf10fc9aae6c14021f174116764a861475c"
+}

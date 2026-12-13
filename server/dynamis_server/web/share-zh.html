@@ -12,9 +12,10 @@ Get-Content .\install-dynamis.ps1
 <pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
 less install-dynamis.sh
 sh install-dynamis.sh</code></pre></details>
-<h2>3. 获得批准并确认已上线</h2>
-<p>安装程序会打印你的公共提供方 ID。只把这个 ID 交给你想加入的中继的运营者：对于本中继，请把它发送到 <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a>，主题写 <code>DYNAMIS provider</code>。获批后，智能体会自动重新连接。在<a href="/">提供方目录</a>中查找你的 ID 和已加载的模型。可以用 <code>dynamis-agent -panel</code> 打开本地面板来暂停或恢复工作。</p>
-<p class="note">请保管好智能体的身份密钥和本地面板令牌。试点不需要收款地址。提供服务期间，请保持桌面应用和引擎运行。</p>
+<h2>3. 通过检查、设置钱包并获得收益</h2>
+<p>智能体会自动连接，并以试用状态出现在<a href="/">提供方目录</a>中。中继每 15 分钟发送一次简短检查：用一个新的随机代码作答。通过 3 次后即为<strong>已验证</strong>，开始接收付费请求；连续 3 次失败会被移出路由，直到再次通过。结果公开在 <a href="/v1/checks">/v1/checks</a>。检查能证明你的机器在作答，但无法证明是哪个模型权重作答。</p>
+<p>设置接收收益的钱包：<code>dynamis-agent -set -wallet 0x你的Base地址</code>，然后重启智能体。每个付费回答都会记入你自己的定价（DYNAMIS 佣金另向买方加收）。在<a href="/earnings">收益页面</a>查看收益并提取为 Base 上的 USDC。可以用 <code>dynamis-agent -panel</code> 打开本地面板来暂停或恢复工作。</p>
+<p class="note">请保管好智能体的身份密钥和本地面板令牌。你的机器会读取它所处理的请求：智能体只把请求交给你本地的引擎。提供服务期间，请保持桌面应用和引擎运行。问题请发送至 <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a>。</p>
 <h2>停止共享</h2>
 <p>在本地面板中暂停，可让智能体继续运行。要停止智能体并取消开机启动，请使用对应系统的命令。如果打算重新连接，请保留身份目录。</p>
 <ul>

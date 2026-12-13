@@ -39,6 +39,10 @@ ssh -N -L 7841:127.0.0.1:7841 user@provider-host
 # después, en el equipo del proveedor: dynamis-agent -panel   y abra el enlace que muestra
 ```
 
+Un agente aislado (instalado con `--isolated` o `-Isolated`) tiene su propia carpeta y su panel en 127.0.0.1:7842, así
+que `-panel` necesita ambas variables y el túnel usa 7842. Los comandos exactos para cada sistema están en la
+[guía del proveedor aislado](../../docs/isolated-provider.es.md#comandos); los instaladores también los imprimen.
+
 ## Qué acepta
 
 ```mermaid

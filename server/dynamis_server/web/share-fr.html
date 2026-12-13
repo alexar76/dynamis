@@ -12,9 +12,10 @@ Get-Content .\install-dynamis.ps1
 <pre><code>curl -fsSL __BASE__/install.sh -o install-dynamis.sh
 less install-dynamis.sh
 sh install-dynamis.sh</code></pre></details>
-<h2>3. Faites approuver le fournisseur et vérifiez qu’il est en ligne</h2>
-<p>L’installateur affiche votre ID public de fournisseur. Ne communiquez que cet ID à l’opérateur du relais que vous voulez rejoindre : pour ce relais, envoyez-le à <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a> avec l’objet <code>DYNAMIS provider</code>. Après approbation, l’agent se reconnecte de lui-même. Retrouvez votre ID et vos modèles chargés dans le <a href="/">catalogue des fournisseurs</a>. Vous pouvez suspendre ou reprendre le travail depuis le panneau local avec <code>dynamis-agent -panel</code>.</p>
-<p class="note">Gardez privés la clé d’identité de l’agent et le jeton du panneau local. Le pilote ne demande pas d’adresse de paiement. Laissez l’application de bureau et le moteur tourner pendant que vous servez des requêtes.</p>
+<h2>3. Passez les contrôles, indiquez votre portefeuille et soyez payé</h2>
+<p>L’agent se connecte de lui-même et apparaît en période d’essai dans le <a href="/">catalogue des fournisseurs</a>. Toutes les 15 minutes, le relais lui envoie un court contrôle : répondre par un code aléatoire neuf. Après 3 réussites il est <strong>vérifié</strong> et reçoit des requêtes payantes ; 3 échecs de suite le retirent du routage jusqu’à une nouvelle réussite. Les résultats sont publics sur <a href="/v1/checks">/v1/checks</a>. Le contrôle prouve que votre machine répond ; il ne peut pas prouver quels poids de modèle ont répondu.</p>
+<p>Indiquez le portefeuille qui reçoit vos gains : <code>dynamis-agent -set -wallet 0xVotreAdresseBase</code>, puis redémarrez l’agent. Chaque réponse payante crédite votre propre tarif (la commission DYNAMIS s’ajoute pour l’acheteur). Consultez et retirez vos gains en USDC sur Base sur la <a href="/earnings">page des gains</a>. Vous pouvez suspendre ou reprendre le travail depuis le panneau local avec <code>dynamis-agent -panel</code>.</p>
+<p class="note">Gardez privés la clé d’identité de l’agent et le jeton du panneau local. Votre machine lit les requêtes qu’elle sert : l’agent ne les transmet qu’à votre moteur local. Laissez l’application de bureau et le moteur tourner pendant que vous servez des requêtes. Questions : <a href="mailto:qwezzy721@gmail.com?subject=DYNAMIS%20provider">qwezzy721@gmail.com</a>.</p>
 <h2>Arrêter le partage</h2>
 <p>Suspendez depuis le panneau local pour garder l’agent en marche. Pour arrêter l’agent et désactiver son démarrage, utilisez les commandes de votre système. Conservez le répertoire d’identité si vous comptez vous reconnecter.</p>
 <ul>

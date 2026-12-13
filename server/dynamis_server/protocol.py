@@ -57,12 +57,32 @@ class Model(WireModel):
     quant: Short | None = None
     license: Short | None = None
     source: Short | None = None
+    # A model placed from our store: its store id and the content digest the agent checked every file against.
+    storeModel: Short | None = None
+    contentDigest: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")] | None = None
 
 
 class Tariff(WireModel):
     capability: Short = ""
     price: Magnitude = 0
     unit: Short | None = None
+
+
+class SealKey(WireModel):
+    """The provider's X25519 key for sealed requests, signed with its tunnel key (private.checked_seal)."""
+    kid: Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+    publicKey: Annotated[str, Field(min_length=44, max_length=44)]
+    tier: Literal["provider-visible", "confidential"] = "provider-visible"
+    proof: Annotated[str, Field(max_length=100)]
+
+
+class Placements(WireModel):
+    """Whether the owner lets the operator place store models here, and how much of the disk they gave to them."""
+    accept: bool = False
+    engine: Short | None = None
+    diskFreeGb: Magnitude = 0
+    # How the owner says the agent and engine are kept from their own files (the agent checks only part of it).
+    isolation: Literal["machine", "vm", "user", "sandbox"] | None = None
 
 
 class State(WireModel):
@@ -78,6 +98,8 @@ class State(WireModel):
     agent: Short | None = None
     pilot: bool = True
     load: Load | None = None
+    seal: SealKey | None = None
+    placements: Placements | None = None
 
 
 class SessionRequest(WireModel):

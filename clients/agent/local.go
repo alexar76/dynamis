@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,7 +22,20 @@ import (
 	"time"
 )
 
-const localAddr = "127.0.0.1:7841"
+// localAddr is the panel's loopback address: 127.0.0.1:7841, or DYNAMIS_PANEL_ADDR (loopback only) so that a second
+// agent on the same computer, such as the macOS isolated install, keeps its own panel.
+var localAddr = panelAddr()
+
+func panelAddr() string {
+	if v := os.Getenv("DYNAMIS_PANEL_ADDR"); v != "" {
+		host, port, err := net.SplitHostPort(v)
+		if n, perr := strconv.Atoi(port); err == nil && perr == nil && host == "127.0.0.1" && n > 1024 && n < 65536 {
+			return v
+		}
+		log.Printf("DYNAMIS_PANEL_ADDR %q ignored: it must be 127.0.0.1:<port above 1024>", v)
+	}
+	return "127.0.0.1:7841"
+}
 
 type Job struct {
 	At      time.Time `json:"at"`

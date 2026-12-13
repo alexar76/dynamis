@@ -11,10 +11,25 @@
 
 # Running this installer again updates the existing agent. Use -FullInstall to rerun engine setup.
 # Stop or remove the startup task without deleting the provider identity: see the provider guide.
+#
+# Isolated provider (administrator PowerShell): -Isolated (or DYNAMIS_ISOLATED=1 with irm | iex) installs one Windows
+# service, "DynamisProvider", under its virtual account NT SERVICE\DynamisProvider: a write-restricted service SID,
+# minimal privileges, one firewall rule for that service blocking private networks, its own Ollama (pinned release,
+# checksum and Authenticode signer checked) on 127.0.0.1:11435 and its own folder C:\ProgramData\Dynamis. Your own
+# Ollama, LM Studio, WSL and Docker are not touched. -Wsl instead uses a WSL2 distro of its own (opt-in).
+# -UninstallIsolated removes it all and keeps only the provider key (-Purge removes that too).
+# See dynamis/docs/isolated-provider.md.
+#   & ([scriptblock]::Create((irm https://dynamis.modelmarket.dev/install.ps1))) -Isolated
 [CmdletBinding(DefaultParameterSetName = 'Update')]
 param(
   [Parameter(ParameterSetName = 'Update')][switch]$UpdateOnly,
   [Parameter(ParameterSetName = 'Full')][switch]$FullInstall,
+  [Parameter(ParameterSetName = 'Isolated')][switch]$Isolated,
+  [Parameter(ParameterSetName = 'Isolated')][switch]$Wsl,
+  [Parameter(ParameterSetName = 'Isolated')][switch]$BlockLanForAllWsl,
+  [Parameter(ParameterSetName = 'Isolated')][switch]$RelaxedSandbox,
+  [Parameter(ParameterSetName = 'UninstallIsolated')][switch]$UninstallIsolated,
+  [Parameter(ParameterSetName = 'UninstallIsolated')][switch]$Purge,
   [string]$WarmModel = ''
 )
 
@@ -42,6 +57,8 @@ function Ask([string]$question, [string]$default) {
   return $answer.Trim()
 }
 
+# The release key: SHA256SUMS.sig is checked against it before any download from the manifest is trusted.
+$ReleaseKeyXml = '<RSAKeyValue><Modulus>2FYcIqhzysi3gNYWhdsK8zAbRbnWULOxCOIuT84EwwcKZzxGBWsgpCg8VJ8kg8sw/BH71RkFhtnVr4Y0rWn37Qk250OzLd01XElddPwtsEhU4w42QBtnu2dafUMYH4WuV67yIk8CMKAlp2ApuVc3MWyLA74V28UZN5K2iNb6KH3ReDYnYfbzbgnjXVBxvkjfatuWXNimd4+SkaY/WPuJ+mSzGqL1qU7FRnbfHusHQkZgsyz0MkWHcpq5X1HU5JTLZpdnXTmz7TJMqhB5dGGie+YMI+TH4LwrQl+rBXnuOgMAajuZyEOLodHYQfEkwzFHJKBuVlncH3Wy0Lu/VB09WE3qrCyJMhF0S3D1X7c7WSJHYwlJmAJmxI0KGw1nZvCZ3jPU2zC+ukmgnjLwdF7rkQ9SUWAFTaNk/MR0cMisBrpUxLfJoP4WLJKZhmS7mVxuc8NF5sAclLL5MYNbEUKrESNZbMYtmz1e6xdcqOYg9h0itoGyjCwBwtXxCwQfazZL</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
 $name = 'dynamis-agent-windows-amd64.exe'
 $dir = Join-Path $env:LOCALAPPDATA 'Dynamis'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -78,7 +95,7 @@ function Install-Agent([switch]$RestartExisting) {
     $csp = New-Object System.Security.Cryptography.CspParameters -ArgumentList 24
     $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider -ArgumentList $csp
     try {
-      $rsa.FromXmlString('<RSAKeyValue><Modulus>2FYcIqhzysi3gNYWhdsK8zAbRbnWULOxCOIuT84EwwcKZzxGBWsgpCg8VJ8kg8sw/BH71RkFhtnVr4Y0rWn37Qk250OzLd01XElddPwtsEhU4w42QBtnu2dafUMYH4WuV67yIk8CMKAlp2ApuVc3MWyLA74V28UZN5K2iNb6KH3ReDYnYfbzbgnjXVBxvkjfatuWXNimd4+SkaY/WPuJ+mSzGqL1qU7FRnbfHusHQkZgsyz0MkWHcpq5X1HU5JTLZpdnXTmz7TJMqhB5dGGie+YMI+TH4LwrQl+rBXnuOgMAajuZyEOLodHYQfEkwzFHJKBuVlncH3Wy0Lu/VB09WE3qrCyJMhF0S3D1X7c7WSJHYwlJmAJmxI0KGw1nZvCZ3jPU2zC+ukmgnjLwdF7rkQ9SUWAFTaNk/MR0cMisBrpUxLfJoP4WLJKZhmS7mVxuc8NF5sAclLL5MYNbEUKrESNZbMYtmz1e6xdcqOYg9h0itoGyjCwBwtXxCwQfazZL</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>')
+      $rsa.FromXmlString($ReleaseKeyXml)
       if (-not $rsa.VerifyData([IO.File]::ReadAllBytes($manifest), 'SHA256', [IO.File]::ReadAllBytes($signature))) {
         throw 'DYNAMIS: invalid release signature'
       }
@@ -149,6 +166,378 @@ function Install-Agent([switch]$RestartExisting) {
     Write-Host 'DYNAMIS: agent updated. Existing models and provider settings are preserved.'
   }
 }
+
+# --- Isolated provider: a WSL2 distro of its own. The default install below is untouched.
+$IsoDistro = 'dynamis'
+$IsoTask = 'Dynamis Isolated Provider'
+$IsoRule = 'DYNAMIS-WSL-NoLAN'
+# Ubuntu 24.04 WSL image of 2024-04-23. The SHA256SUMS that names it carries a good signature from Ubuntu's image key
+# D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81 (checked 2026-12-12); packages are updated inside after import.
+$IsoRootfsUrl = 'https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz'
+$IsoRootfsSha256 = '2A790896740B14D637DBDC583CCE1BA081AC53B9E9CDB46DC09A2F73ABBD9934'
+# The WSL VM's creator id for Hyper-V firewall rules (Windows 11 22H2 and later).
+$WslVmCreator = '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'
+if ($env:DYNAMIS_ISOLATED -eq '1') { $Isolated = $true }
+
+function Invoke-Wsl([string[]]$arguments, [string]$stdin = $null) {
+  if ($null -ne $stdin) {
+    # PowerShell sends lines with CRLF: the distro side strips the CR. Windows PowerShell 5.1 would send ASCII.
+    $OutputEncoding = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    $stdin | & wsl.exe @arguments
+  } else {
+    & wsl.exe @arguments
+  }
+  if ($LASTEXITCODE -ne 0) { throw "DYNAMIS: wsl.exe $($arguments -join ' ') failed ($LASTEXITCODE)" }
+}
+
+function Test-IsoDistro {
+  # Windows PowerShell 5.1 turns a native program's stderr into errors that 'Stop' would throw on.
+  $ErrorActionPreference = 'Continue'
+  # wsl.exe -l -q prints UTF-16: drop the NULs before comparing.
+  $names = (& wsl.exe -l -q 2>$null) -replace "`0", '' | ForEach-Object { $_.Trim() }
+  return [bool]($names -contains $IsoDistro)
+}
+
+function Get-SignedInstaller([string]$tmp) {
+  $manifest = Join-Path $tmp 'SHA256SUMS'
+  $signature = Join-Path $tmp 'SHA256SUMS.sig'
+  Invoke-WebRequest "$Base/download/SHA256SUMS" -OutFile $manifest -UseBasicParsing
+  Invoke-WebRequest "$Base/download/SHA256SUMS.sig" -OutFile $signature -UseBasicParsing
+  $csp = New-Object System.Security.Cryptography.CspParameters -ArgumentList 24
+  $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider -ArgumentList $csp
+  try {
+    $rsa.FromXmlString($ReleaseKeyXml)
+    if (-not $rsa.VerifyData([IO.File]::ReadAllBytes($manifest), 'SHA256', [IO.File]::ReadAllBytes($signature))) {
+      throw 'DYNAMIS: invalid release signature'
+    }
+  } finally { $rsa.Dispose() }
+  $want = ([IO.File]::ReadAllText($manifest) -split "`n" | Where-Object { $_ -match '\sinstall\.sh\s*$' } |
+    ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
+  if ($want -notmatch '^[0-9a-f]{64}$') { throw 'DYNAMIS: no install.sh checksum in the signed manifest' }
+  $script = Join-Path $tmp 'install.sh'
+  Invoke-WebRequest "$Base/install.sh" -OutFile $script -UseBasicParsing
+  if ((Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -ne $want) {
+    throw 'DYNAMIS: install.sh does not match the signed manifest'
+  }
+  return [IO.File]::ReadAllText($script)
+}
+
+# -- The Windows service (default isolated path) --
+$SvcName = 'DynamisProvider'
+$SvcRoot = Join-Path $env:ProgramData 'Dynamis'
+$SvcRule = 'DYNAMIS-Isolated-NoLAN'
+# Ollama's Windows release used by the isolated service: version, the archive's published SHA-256, and its signer.
+$SvcOllamaUrl = 'https://github.com/ollama/ollama/releases/download/v0.40.22/ollama-windows-amd64.zip'
+$SvcOllamaSha256 = '8C07D3B7CDC20D8D5A5E129B44F2001E1BD55A06623C448DDCFA91673103F0A8'
+# Read from ollama.exe in that archive on 2026-12-12: EV code signing, Ollama Inc., Toronto, Ontario, CA.
+$SvcOllamaSigner = '(^|, )CN=Ollama Inc\.(,|$)'
+$SvcOllamaSerial = 'SERIALNUMBER=2713355'
+$SvcOllamaIssuer = 'CN=DigiCert G5 CS ECC SHA384 2021 CA1'
+$PrivateRanges = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', 'fc00::/7', 'fe80::/10')
+
+function Test-Admin {
+  return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Invoke-Sc([string[]]$arguments) {
+  $out = & sc.exe @arguments 2>&1
+  if ($LASTEXITCODE -ne 0) { throw "DYNAMIS: sc.exe $($arguments -join ' ') failed: $out" }
+}
+
+function Get-ServiceSid([string]$name) {
+  # NT SERVICE\<name> is S-1-5-80- and the SHA-1 of the upper-case name in UTF-16LE, read as five little-endian
+  # 32-bit numbers. Computed, not looked up: it needs no account name (names are translated on non-English Windows)
+  # and no existing service.
+  $sha = [Security.Cryptography.SHA1]::Create()
+  try { $hash = $sha.ComputeHash([Text.Encoding]::Unicode.GetBytes($name.ToUpperInvariant())) } finally { $sha.Dispose() }
+  $parts = foreach ($i in 0..4) { [BitConverter]::ToUInt32($hash, 4 * $i) }
+  return 'S-1-5-80-' + ($parts -join '-')
+}
+
+function Set-SvcFolderAcl([string]$path, [string]$serviceRights, [string]$serviceSid) {
+  # Inheritance off: only SYSTEM, Administrators and the service's own account; nobody else, not even other users.
+  # Well-known SIDs, never names: the English group name does not resolve on a Russian or German Windows (12-13).
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetAccessRuleProtection($true, $false)
+  $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+  foreach ($sid in @(@('S-1-5-18', 'FullControl'), @('S-1-5-32-544', 'FullControl'), @($serviceSid, $serviceRights))) {
+    $who = New-Object System.Security.Principal.SecurityIdentifier -ArgumentList $sid[0]
+    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule -ArgumentList $who, $sid[1], $inherit, 'None', 'Allow'))
+  }
+  Set-Acl -LiteralPath $path -AclObject $acl
+}
+
+function Get-SignedAgent([string]$tmp, [string]$destination) {
+  $manifest = Join-Path $tmp 'SHA256SUMS'
+  $signature = Join-Path $tmp 'SHA256SUMS.sig'
+  Invoke-WebRequest "$Base/download/SHA256SUMS" -OutFile $manifest -UseBasicParsing
+  Invoke-WebRequest "$Base/download/SHA256SUMS.sig" -OutFile $signature -UseBasicParsing
+  $csp = New-Object System.Security.Cryptography.CspParameters -ArgumentList 24
+  $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider -ArgumentList $csp
+  try {
+    $rsa.FromXmlString($ReleaseKeyXml)
+    if (-not $rsa.VerifyData([IO.File]::ReadAllBytes($manifest), 'SHA256', [IO.File]::ReadAllBytes($signature))) {
+      throw 'DYNAMIS: invalid release signature'
+    }
+  } finally { $rsa.Dispose() }
+  $want = ([IO.File]::ReadAllText($manifest) -split "`n" | Where-Object { $_ -match "\s$([regex]::Escape($name))\s*$" } |
+    ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
+  if ($want -notmatch '^[0-9a-f]{64}$') { throw 'DYNAMIS: no agent checksum in the signed manifest' }
+  $download = Join-Path $tmp $name
+  Invoke-WebRequest "$Base/download/$name" -OutFile $download -UseBasicParsing
+  if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $want) { throw 'DYNAMIS: agent checksum mismatch' }
+  Copy-Item -LiteralPath $download $destination -Force
+}
+
+function Invoke-IsolatedServiceUninstall {
+  if (-not (Test-Admin)) { throw 'DYNAMIS: run -UninstallIsolated in a PowerShell opened as administrator' }
+  if (Get-Service -Name $SvcName -ErrorAction SilentlyContinue) {
+    Stop-Service -Name $SvcName -Force -ErrorAction SilentlyContinue
+    Invoke-Sc @('delete', $SvcName)
+  }
+  Get-NetFirewallRule -Name $SvcRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  if (Test-Path -LiteralPath $SvcRoot) {
+    $key = Join-Path $SvcRoot 'agent\key'
+    $kept = $null
+    if (-not $Purge -and (Test-Path -LiteralPath $key)) { $kept = [IO.File]::ReadAllBytes($key) }
+    Remove-Item -LiteralPath $SvcRoot -Recurse -Force
+    if ($kept) {
+      New-Item -ItemType Directory -Force -Path (Join-Path $SvcRoot 'agent') | Out-Null
+      # Closed again before the key goes back: ProgramData lets every user of this computer read by default.
+      Set-SvcFolderAcl (Join-Path $SvcRoot 'agent') 'Modify' (Get-ServiceSid $SvcName)
+      Set-SvcFolderAcl $SvcRoot 'ReadAndExecute' (Get-ServiceSid $SvcName)
+      [IO.File]::WriteAllBytes($key, $kept)
+      Write-Host "DYNAMIS: the isolated service is removed. Only the provider key is kept, in $key; -Purge removes it."
+    } else {
+      Write-Host 'DYNAMIS: the isolated service and everything it had are removed.'
+    }
+  }
+}
+
+function Invoke-IsolatedServiceInstall {
+  if (-not (Test-Admin)) {
+    Write-Host 'DYNAMIS: the isolated provider installs a Windows service. In a PowerShell opened as administrator run:'
+    Write-Host "  & ([scriptblock]::Create((irm $Base/install.ps1))) -Isolated"
+    return
+  }
+  foreach ($port in 11435, 7842) {
+    $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+    if ($busy -and -not (Get-Service -Name $SvcName -ErrorAction SilentlyContinue)) {
+      throw "DYNAMIS: port $port is taken by another program; the isolated provider needs it free"
+    }
+  }
+  $wallet = if ($env:DYNAMIS_WALLET) { $env:DYNAMIS_WALLET } else { Ask 'Payout wallet on Base (0x..., empty: set later)' '' }
+  if ($wallet -and $wallet -notmatch '^0x[0-9a-fA-F]{40}$') { throw 'DYNAMIS: the payout wallet must be 0x and 40 hexadecimal digits' }
+  $placements = if ($env:DYNAMIS_PLACEMENTS -eq 'off') { 'off' } else { 'on' }
+  $svcSid = Get-ServiceSid $SvcName
+  if (Get-Service -Name $SvcName -ErrorAction SilentlyContinue) {
+    Stop-Service -Name $SvcName -Force -ErrorAction SilentlyContinue
+    # Until this run has finished, the service does not start on its own (an earlier run may have stopped half-way).
+    Invoke-Sc @('config', $SvcName, 'start=', 'demand')
+    $known = $null
+    try { $known = (New-Object System.Security.Principal.NTAccount -ArgumentList 'NT SERVICE', $SvcName).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { }
+    if ($known -and $known -ne $svcSid) { throw "DYNAMIS: Windows gives the service SID $known, the installer computed $svcSid" }
+  }
+  $dirs = @{ bin = 'ReadAndExecute'; engine = 'ReadAndExecute'; agent = 'Modify'; models = 'Modify'; home = 'Modify'; tmp = 'Modify' }
+  New-Item -ItemType Directory -Force -Path $SvcRoot | Out-Null
+  foreach ($d in $dirs.Keys) { New-Item -ItemType Directory -Force -Path (Join-Path $SvcRoot $d) | Out-Null }
+  # The folders are closed before anything is downloaded into them; files already there (a rerun) take the new rules.
+  foreach ($d in $dirs.Keys) { Set-SvcFolderAcl (Join-Path $SvcRoot $d) $dirs[$d] $svcSid }
+  Set-SvcFolderAcl $SvcRoot 'ReadAndExecute' $svcSid
+  $tmp = Join-Path $env:TEMP ('dynamis-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmp | Out-Null
+  try {
+    $agentExe = Join-Path $SvcRoot 'bin\dynamis-agent.exe'
+    Write-Host 'DYNAMIS: downloading the agent (signed manifest)'
+    Get-SignedAgent $tmp $agentExe
+    $ollamaExe = Join-Path $SvcRoot 'engine\ollama.exe'
+    if (-not (Test-Path -LiteralPath $ollamaExe)) {
+      Write-Host 'DYNAMIS: downloading Ollama for Windows (pinned release, about 1.8 GB with its GPU libraries)'
+      $zip = Join-Path $tmp 'ollama.zip'
+      Invoke-WebRequest $SvcOllamaUrl -OutFile $zip -UseBasicParsing
+      if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $SvcOllamaSha256) { throw 'DYNAMIS: the Ollama archive does not match its pinned checksum' }
+      Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $SvcRoot 'engine') -Force
+      Remove-Item -LiteralPath $zip -Force
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $ollamaExe
+    $subject = [string]$sig.SignerCertificate.Subject
+    if ($sig.Status -ne 'Valid' -or $subject -notmatch $SvcOllamaSigner -or $subject -notmatch $SvcOllamaSerial -or
+        $sig.SignerCertificate.Issuer -notmatch $SvcOllamaIssuer) {
+      Remove-Item -LiteralPath (Join-Path $SvcRoot 'engine') -Recurse -Force
+      throw "DYNAMIS: ollama.exe is not signed by Ollama Inc. as pinned ($($sig.Status), $($sig.SignerCertificate.Subject)); removed"
+    }
+  } finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  $relay = 'wss://' + ([Uri]$Base).Authority + '/v1/tunnel'
+  $svcArgs = "-service $SvcName -engine-exe `"$ollamaExe`" -server $relay -engine http://127.0.0.1:11435 -isolation user -accept-placements $placements -placed-only on"
+  if ($wallet) { $svcArgs += " -wallet $wallet" }
+  $binPath = "`"$agentExe`" $svcArgs"
+  if (Get-Service -Name $SvcName -ErrorAction SilentlyContinue) {
+    Invoke-Sc @('config', $SvcName, 'binPath=', $binPath, 'obj=', "NT SERVICE\$SvcName", 'start=', 'demand')
+  } else {
+    Invoke-Sc @('create', $SvcName, 'binPath=', $binPath, 'obj=', "NT SERVICE\$SvcName", 'start=', 'demand', 'DisplayName=', 'DYNAMIS isolated provider')
+  }
+  Invoke-Sc @('description', $SvcName, 'DYNAMIS provider agent and its own Ollama, isolated: own account, no private network, own folder.')
+  # The four hardening points: a write-restricted service SID, minimal privileges, a firewall rule for this service,
+  # and (above) the pinned Authenticode signer.
+  if ($RelaxedSandbox) {
+    Invoke-Sc @('sidtype', $SvcName, 'unrestricted')
+    Write-Host 'DYNAMIS: -RelaxedSandbox: the service SID is not write-restricted and keeps default privileges.'
+  } else {
+    Invoke-Sc @('sidtype', $SvcName, 'restricted')
+    Invoke-Sc @('privs', $SvcName, 'SeChangeNotifyPrivilege/SeIncreaseWorkingSetPrivilege/SeCreateGlobalPrivilege')
+  }
+  $envBlock = @("DYNAMIS_HOME=$SvcRoot\agent", 'DYNAMIS_PANEL_ADDR=127.0.0.1:7842', 'OLLAMA_HOST=127.0.0.1:11435',
+    "OLLAMA_MODELS=$SvcRoot\models", 'OLLAMA_KEEP_ALIVE=30m', 'OLLAMA_GO_TEMPLATE=1', "USERPROFILE=$SvcRoot\home", "HOME=$SvcRoot\home",
+    "TMP=$SvcRoot\tmp", "TEMP=$SvcRoot\tmp", "LOCALAPPDATA=$SvcRoot\home\AppData\Local", "APPDATA=$SvcRoot\home\AppData\Roaming")
+  New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$SvcName" -Name 'Environment' -PropertyType MultiString -Value $envBlock -Force | Out-Null
+  Get-NetFirewallRule -Name $SvcRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  New-NetFirewallRule -Name $SvcRule -DisplayName 'DYNAMIS isolated provider: no private networks' -Direction Outbound -Action Block `
+    -Service $SvcName -RemoteAddress $PrivateRanges | Out-Null
+  # Starts with Windows only now that its folders, environment and firewall rule are all in place.
+  Invoke-Sc @('config', $SvcName, 'start=', 'auto')
+  Start-Service -Name $SvcName
+  $deadline = (Get-Date).AddSeconds(90)
+  while ((Get-Date) -lt $deadline) {
+    try { Invoke-RestMethod 'http://127.0.0.1:11435/api/version' -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Seconds 2 }
+  }
+  # The Windows agent is a GUI-subsystem program: PowerShell gets no output from '& agent -id' (0.2.8 printed an empty
+  # ID on 2026-12-13). The ID goes through a file, as in the ordinary install below.
+  $provider = ''
+  $idPath = Join-Path $env:TEMP ('dynamis-id-' + [guid]::NewGuid().ToString('N'))
+  $env:DYNAMIS_HOME = Join-Path $SvcRoot 'agent'
+  try {
+    $idProcess = Start-Process $agentExe -ArgumentList "-id-file `"$idPath`"" -Wait -PassThru -WindowStyle Hidden
+    if ($idProcess.ExitCode -eq 0 -and (Test-Path -LiteralPath $idPath)) { $provider = [IO.File]::ReadAllText($idPath).Trim() }
+  } finally {
+    Remove-Item Env:DYNAMIS_HOME
+    Remove-Item -LiteralPath $idPath -Force -ErrorAction SilentlyContinue
+  }
+  if ($provider -notmatch '^p[0-9a-f]{20}$') { $provider = '(ID not read: the panel shows it)' }
+  Write-Host "DYNAMIS: isolated provider $provider runs as the service $SvcName (engine on 127.0.0.1:11435, panel 127.0.0.1:7842)."
+  Write-Host 'DYNAMIS: it takes placements from this hub''s store only. Your own Ollama, LM Studio, WSL and Docker are not touched.'
+  Write-Host 'DYNAMIS: its panel (administrator PowerShell; opens in the browser with this computer''s token):'
+  Write-Host ('  $env:DYNAMIS_HOME="{0}\agent"; $env:DYNAMIS_PANEL_ADDR=''127.0.0.1:7842''; & "{1}" -panel' -f $SvcRoot, $agentExe)
+  Write-Host "DYNAMIS: if the GPU is not used under the restricted sandbox, reinstall with -RelaxedSandbox and tell us."
+  Write-Host "DYNAMIS: remove (administrator): & ([scriptblock]::Create((irm $Base/install.ps1))) -UninstallIsolated"
+}
+
+function Invoke-IsolatedUninstall {
+  Unregister-ScheduledTask -TaskName $IsoTask -Confirm:$false -ErrorAction SilentlyContinue
+  if (Get-Command Get-NetFirewallHyperVRule -ErrorAction SilentlyContinue) {
+    Get-NetFirewallHyperVRule -Name $IsoRule -ErrorAction SilentlyContinue | Remove-NetFirewallHyperVRule -ErrorAction SilentlyContinue
+  }
+  if (Test-IsoDistro) {
+    $answer = Ask "Delete the '$IsoDistro' WSL distro with its models and provider identity? (y/n)" 'n'
+    if ($answer -match '^(y|yes)$') { Invoke-Wsl @('--unregister', $IsoDistro); Write-Host 'DYNAMIS: distro deleted.' }
+    else { Invoke-Wsl @('--terminate', $IsoDistro); Write-Host "DYNAMIS: distro stopped and kept; delete it later with: wsl --unregister $IsoDistro" }
+  }
+}
+
+function Test-Wsl {
+  $ErrorActionPreference = 'Continue'
+  & wsl.exe --status *> $null
+  return ($LASTEXITCODE -eq 0)
+}
+
+function Invoke-IsolatedInstall {
+  # 1. WSL itself. Enabling it needs an administrator and a restart; the installer does not do that silently.
+  if (-not (Test-Wsl)) {
+    Write-Host 'DYNAMIS: WSL is not enabled on this computer. In a PowerShell opened as administrator run:'
+    Write-Host '  wsl --install --no-distribution'
+    Write-Host 'then restart Windows and run this installer again with -Isolated.'
+    return
+  }
+  # 2. Mirrored networking shares 127.0.0.1 with Windows: the distro could reach every local service of yours.
+  $wslconfig = Join-Path $env:USERPROFILE '.wslconfig'
+  if ((Test-Path -LiteralPath $wslconfig) -and ((Get-Content -LiteralPath $wslconfig -Raw) -match '(?im)^\s*networkingMode\s*=\s*mirrored')) {
+    throw "DYNAMIS: $wslconfig sets networkingMode=mirrored, which shares 127.0.0.1 with Windows. Use the default NAT mode for an isolated provider."
+  }
+  $answerModels = if ($env:DYNAMIS_MODELS) { $env:DYNAMIS_MODELS } else { Ask 'Models for the isolated engine (separated by spaces)' 'qwen2.5:7b' }
+  $wallet = if ($env:DYNAMIS_WALLET) { $env:DYNAMIS_WALLET } else { Ask 'Payout wallet on Base (0x..., empty: set later)' '' }
+  if ($wallet -and $wallet -notmatch '^0x[0-9a-fA-F]{40}$') { throw 'DYNAMIS: the payout wallet must be 0x and 40 hexadecimal digits' }
+  if ($answerModels -notmatch '^[a-z0-9._:, -]*$') { throw 'DYNAMIS: model names may use a-z, 0-9 and . _ : -' }
+
+  $tmp = Join-Path $env:TEMP ('dynamis-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmp | Out-Null
+  try {
+    $installer = Get-SignedInstaller $tmp
+    # 3. The distro, once.
+    if (-not (Test-IsoDistro)) {
+      Write-Host 'DYNAMIS: downloading the Ubuntu 24.04 WSL image (about 360 MB)'
+      $rootfs = Join-Path $tmp 'rootfs.tar.gz'
+      Invoke-WebRequest $IsoRootfsUrl -OutFile $rootfs -UseBasicParsing
+      if ((Get-FileHash -LiteralPath $rootfs -Algorithm SHA256).Hash -ne $IsoRootfsSha256) {
+        throw 'DYNAMIS: the Ubuntu image does not match its pinned checksum'
+      }
+      $disk = Join-Path $dir 'wsl'
+      New-Item -ItemType Directory -Force -Path $disk | Out-Null
+      Invoke-Wsl @('--import', $IsoDistro, $disk, $rootfs, '--version', '2')
+      Remove-Item -LiteralPath $rootfs -Force
+    }
+    # 4. No Windows drives, no Windows programs, systemd for the sandboxed services.
+    $wslConf = @'
+[automount]
+enabled = false
+mountFsTab = false
+
+[interop]
+enabled = false
+appendWindowsPath = false
+
+[boot]
+systemd = true
+
+[user]
+default = root
+'@
+    Invoke-Wsl @('-d', $IsoDistro, '-u', 'root', '--', 'sh', '-c', "tr -d '\r' > /etc/wsl.conf") $wslConf
+    Invoke-Wsl @('--terminate', $IsoDistro)
+    Invoke-Wsl @('-d', $IsoDistro, '-u', 'root', '--', 'sh', '-c',
+      'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q --no-install-recommends ca-certificates curl openssl zstd tar')
+    # 5. The Linux isolated install inside, from the install.sh the signed manifest names.
+    $envs = @('DYNAMIS_YES=1', "DYNAMIS_MODELS=$($answerModels -replace ',', ' ')", "DYNAMIS_BASE=$Base")
+    if ($wallet) { $envs += "DYNAMIS_WALLET=$wallet" }
+    Invoke-Wsl (@('-d', $IsoDistro, '-u', 'root', '--', 'env') + $envs + @('sh', '-c',
+      "tr -d '\r' > /root/dynamis-install.sh && sh /root/dynamis-install.sh --isolated --vm")) $installer
+  } finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  # 6. WSL stops an idle distro even with services running: one hidden session keeps it up from logon.
+  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -Command `"wsl.exe -d $IsoDistro -u root -- sleep infinity`""
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+  Register-ScheduledTask -TaskName $IsoTask -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+  Start-ScheduledTask -TaskName $IsoTask
+  # 7. Optional: a Hyper-V firewall rule. It applies to every WSL distro on this computer, not only this one.
+  $build = [Environment]::OSVersion.Version.Build
+  if ($BlockLanForAllWsl) {
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($build -lt 22621 -or -not (Get-Command New-NetFirewallHyperVRule -ErrorAction SilentlyContinue)) {
+      Write-Host 'DYNAMIS: this Windows has no Hyper-V firewall for WSL (Windows 11 22H2 or later); the sandbox inside the distro still blocks the local network.'
+    } elseif (-not $admin) {
+      Write-Host 'DYNAMIS: -BlockLanForAllWsl needs an administrator PowerShell; the sandbox inside the distro still blocks the local network.'
+    } else {
+      Get-NetFirewallHyperVRule -Name $IsoRule -ErrorAction SilentlyContinue | Remove-NetFirewallHyperVRule
+      New-NetFirewallHyperVRule -Name $IsoRule -DisplayName 'DYNAMIS: WSL distros may not reach the local network' -Direction Outbound `
+        -VMCreatorId $WslVmCreator -Action Block -RemoteAddresses @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10') | Out-Null
+      Write-Host 'DYNAMIS: Hyper-V firewall rule added: no WSL distro on this computer reaches the local network now.'
+    }
+  }
+  Write-Host "DYNAMIS: isolated provider installed in the WSL distro '$IsoDistro'. Logs: wsl -d $IsoDistro -u root -- journalctl -u dynamis-agent -f"
+  Write-Host 'DYNAMIS: its panel: this prints the address with the token; open it in the Windows browser (WSL forwards 127.0.0.1):'
+  Write-Host "  wsl -d $IsoDistro -u root -- env DYNAMIS_HOME=/var/lib/private/dynamis DYNAMIS_PANEL_ADDR=127.0.0.1:7842 /opt/dynamis/bin/dynamis-agent -panel"
+  Write-Host "DYNAMIS: remove: & ([scriptblock]::Create((irm $Base/install.ps1))) -UninstallIsolated"
+}
+
+if ($UninstallIsolated) {
+  if (Get-Service -Name $SvcName -ErrorAction SilentlyContinue) { Invoke-IsolatedServiceUninstall }
+  if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { Invoke-IsolatedUninstall }
+  return
+}
+if ($Isolated -and $Wsl) { Invoke-IsolatedInstall; return }
+if ($Isolated) { Invoke-IsolatedServiceInstall; return }
 
 if ($UpdateOnly -or (-not $FullInstall -and (Test-Path -LiteralPath $exe -PathType Leaf) -and
     (Get-ScheduledTask -TaskName 'Dynamis Agent' -ErrorAction SilentlyContinue))) {
@@ -359,7 +748,7 @@ try {
 } finally {
   Remove-Item -LiteralPath $idPath -Force -ErrorAction SilentlyContinue
 }
-Write-Host "DYNAMIS: provider ID $provider. To join the pilot, email this ID to qwezzy721@gmail.com with the subject 'DYNAMIS provider'. The agent connects by itself once the ID is approved."
+Write-Host "DYNAMIS: provider ID $provider. The agent connects by itself and starts on probation: after three passed relay checks (about 45 minutes) it receives paid requests. Set your payout wallet with: dynamis-agent -set -wallet 0xYourBaseAddress (then restart the agent). Earnings: https://dynamis.modelmarket.dev/earnings"
 
 $action = New-ScheduledTaskAction -Execute $exe
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"

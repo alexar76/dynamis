@@ -128,6 +128,59 @@ On Windows, the installer sets a per-user Ollama default of 16,384 tokens before
 
 On a Windows provider, rerun the installer with `-UpdateOnly -WarmModel qwen2.5:7b` to enable preload for that installed model. Once Ollama is ready and idle, Dynamis loads it locally and immediately reports the updated model state to the relay. Preload respects pause, working hours and the Ollama context settings. Other loaded models take precedence. `-WarmModel off` disables preload, and an update without this parameter retains the setting.
 
+### Commands
+
+An ordinary provider shares the engine you already run. Running the installer again updates the agent.
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh     # macOS, Linux: install or update
+~/.dynamis/bin/dynamis-agent -panel                             # panel
+```
+
+```powershell
+irm https://dynamis.modelmarket.dev/install.ps1 | iex           # Windows: install or update
+& "$env:LOCALAPPDATA\Dynamis\dynamis-agent.exe" -panel           # panel
+```
+
+### Isolated provider (models from our store)
+
+A provider that takes placements from our model store runs those files in an isolated install of its own: its own Ollama on 127.0.0.1:11435 and a second agent with its panel on 127.0.0.1:7842, so an ordinary agent on the same computer keeps 7841. Your own Ollama, LM Studio and agent are not touched.
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh -s -- --isolated        # macOS (no sudo)
+DYNAMIS_HOME=$HOME/.dynamis-isolated/agent DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  $HOME/.dynamis-isolated/bin/dynamis-agent -panel                                 # panel
+
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sudo sh -s -- --isolated   # Linux
+sudo DYNAMIS_HOME=/var/lib/private/dynamis DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  /opt/dynamis/bin/dynamis-agent -panel                                            # panel
+```
+
+```powershell
+# Windows, PowerShell opened as administrator
+& ([scriptblock]::Create((irm https://dynamis.modelmarket.dev/install.ps1))) -Isolated
+$env:DYNAMIS_HOME="$env:ProgramData\Dynamis\agent"; $env:DYNAMIS_PANEL_ADDR='127.0.0.1:7842'; & "$env:ProgramData\Dynamis\bin\dynamis-agent.exe" -panel
+```
+
+Removal, the WSL2 variant, what isolation protects and what it does not: [isolated provider guide](docs/isolated-provider.md). The Linux and Windows panel commands have not been run on those systems yet; the macOS ones were run on 2026-12-13.
+
+## Our models and privacy tiers
+
+A model enters the relay's own store only when its operator approves it on the `/admin` page: first an inspection of
+the Hugging Face repository, with nothing downloaded, then the approval of chosen files. The store pins every file by
+SHA-256, records the licence and whether the model is gated, and serves only its own relay. Placements go by default
+only to providers inside this hub's ecosystem (the GPUs its operator trusts), and only when the provider's owner
+allowed them; the agent checks the store's signature and every hash before its engine loads the file. Who can do what:
+[docs/store-and-placements.md](docs/store-and-placements.md) (also in Russian, Spanish, French and Chinese).
+
+Every provider has a privacy tier. Ordinary hosts are `provider-visible`: the provider can read the requests it serves.
+`confidential` is only for an attested AMD SEV-SNP VM with an NVIDIA confidential-computing GPU; no provider has this
+tier yet. Requests can be sealed end to end with HPKE, and `"privacy": "confidential"` refuses to fall back to a
+provider that could read the request. See [docs/private-models.md](docs/private-models.md), in English, and
+[docs/private-models.ru.md](docs/private-models.ru.md), in Russian. A provider that accepts placements must keep the
+agent and the engine apart from its owner's files; see [docs/isolated-provider.md](docs/isolated-provider.md) (Russian:
+[docs/isolated-provider.ru.md](docs/isolated-provider.ru.md)).
+
 ## Operate a relay
 
 - Run `docker compose up -d --build` from this directory. The supplied Compose file binds both ports to loopback. Terminate TLS at the reverse proxy and use the Nginx template in `deploy/nginx/`. Set `DYNAMIS_PUBLIC_BASE` to the canonical HTTPS origin.

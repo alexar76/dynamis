@@ -123,6 +123,50 @@ Sous Windows, l’installateur fixe pour l’utilisateur un contexte Ollama par 
 
 Sur un fournisseur Windows, relancez le programme d’installation avec `-UpdateOnly -WarmModel qwen2.5:7b` pour activer le préchargement du modèle installé. Dès qu’Ollama est disponible et libre, Dynamis charge le modèle localement et signale immédiatement son nouvel état au relais. Le préchargement respecte les pauses, les horaires de service et les réglages de contexte d’Ollama. Les modèles déjà chargés restent prioritaires. `-WarmModel off` désactive le préchargement, et les mises à jour sans ce paramètre conservent le réglage.
 
+### Commandes
+
+Un fournisseur habituel partage le moteur qu’il fait déjà tourner. Relancer l’installateur met l’agent à jour.
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh     # macOS, Linux: installer ou mettre à jour
+~/.dynamis/bin/dynamis-agent -panel                             # panneau
+```
+
+```powershell
+irm https://dynamis.modelmarket.dev/install.ps1 | iex           # Windows: installer ou mettre à jour
+& "$env:LOCALAPPDATA\Dynamis\dynamis-agent.exe" -panel           # panneau
+```
+
+### Fournisseur isolé (modèles de notre magasin)
+
+Un fournisseur qui accepte des placements depuis notre magasin de modèles exécute ces fichiers dans une installation isolée à part : son propre Ollama sur 127.0.0.1:11435 et un second agent avec son panneau sur 127.0.0.1:7842, si bien qu’un agent habituel sur le même ordinateur reste sur 7841. Votre propre Ollama, LM Studio et votre agent ne sont pas touchés.
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh -s -- --isolated        # macOS (sans sudo)
+DYNAMIS_HOME=$HOME/.dynamis-isolated/agent DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  $HOME/.dynamis-isolated/bin/dynamis-agent -panel                                 # panneau
+
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sudo sh -s -- --isolated   # Linux
+sudo DYNAMIS_HOME=/var/lib/private/dynamis DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  /opt/dynamis/bin/dynamis-agent -panel                                            # panneau
+```
+
+```powershell
+# Windows, PowerShell en administrateur
+& ([scriptblock]::Create((irm https://dynamis.modelmarket.dev/install.ps1))) -Isolated
+$env:DYNAMIS_HOME="$env:ProgramData\Dynamis\agent"; $env:DYNAMIS_PANEL_ADDR='127.0.0.1:7842'; & "$env:ProgramData\Dynamis\bin\dynamis-agent.exe" -panel
+```
+
+Désinstallation, la variante WSL2, ce que l’isolation protège et ce qu’elle ne protège pas : [guide du fournisseur isolé](docs/isolated-provider.fr.md). Les commandes du panneau pour Linux et Windows n’ont pas encore été exécutées sur ces systèmes ; celles de macOS l’ont été le 2026-12-13.
+
+## Nos modèles
+
+Un modèle n’entre dans l’entrepôt propre du relais que lorsque son opérateur l’approuve sur la page `/admin` : d’abord
+une inspection du dépôt Hugging Face, sans rien télécharger, puis l’approbation des fichiers choisis. L’entrepôt fixe
+chaque fichier par SHA-256 et ne sert que son propre relais. Par défaut, les placements ne vont qu’aux fournisseurs de
+l’écosystème de ce hub (les GPU de confiance de l’opérateur), et seulement si le propriétaire de l’ordinateur les
+autorise. Qui peut faire quoi : [docs/store-and-placements.fr.md](docs/store-and-placements.fr.md).
+
 ## Exploiter un relais
 
 - Lancez `docker compose up -d --build` depuis ce répertoire. Le fichier Compose fourni lie les deux ports au loopback. Terminez TLS au proxy inverse et utilisez le modèle Nginx de `deploy/nginx/`. Donnez à `DYNAMIS_PUBLIC_BASE` l’origine HTTPS canonique.

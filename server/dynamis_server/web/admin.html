@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Поставщики GPU · DYNAMIS</title>
+<title>Поставщики и модели · DYNAMIS</title>
 <link rel="stylesheet" href="/catalogue.css">
 <style>
   .admin main { padding-bottom: 48px; }
@@ -38,10 +38,77 @@
   .admin .gpu-access label { color: var(--ink); font-size: 13px; font-weight: 680; }
   .admin .gpu-access select { min-width: 0; width: 100%; }
   .admin .gpu-access .note { grid-column: 1 / -1; margin: 0; }
+  .admin .section-nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 22px 0 0; }
+  .admin .section-nav a { padding: 6px 12px; border: 1px solid #d5d9e8; border-radius: 999px; background: #fff;
+    color: #242744; font-size: 13px; font-weight: 680; text-decoration: none; }
+  .admin .section-nav a:hover { background: #e8e5fc; }
+  .admin #models h3.block { margin: 30px 0 12px; font-size: 18px; }
+  .admin .add-model { border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+    box-shadow: 0 8px 24px #29264b10; }
+  .admin .add-model h3 { margin: 0 0 4px; }
+  .admin .inspect { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 6px 12px;
+    align-items: end; margin-top: 14px; }
+  .admin .inspect label, .admin .fields label { color: var(--ink); }
+  .admin .inspect label { grid-row: 1; }
+  .admin .inspect input { grid-row: 2; background: #f9f9ff; color: var(--ink); border-color: #d5d9e8; }
+  .admin .inspect button { grid-row: 2; }
+  .admin .candidate { margin-top: 16px; }
+  .admin .candidate .card-head { flex-wrap: wrap; }
+  .admin .candidate h3 a, .admin #store-models h3 { overflow-wrap: anywhere; }
+  .admin .candidate .pills { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .admin .files { margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+  .admin .files legend { padding: 0 6px; font-size: 13px; font-weight: 700; }
+  .admin .file { display: flex; align-items: flex-start; gap: 10px; padding: 7px 0; color: var(--ink); font-weight: 500; }
+  .admin .file + .file { border-top: 1px dashed var(--line); }
+  .admin .file input, .admin .consent input { width: auto; min-height: 0; margin-top: 4px; accent-color: #017c65; }
+  .admin .file .path { display: block; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-wrap: anywhere; }
+  .admin .fields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center;
+    margin: 16px 0 0; max-width: 34rem; }
+  .admin .fields input, .admin .fields select { background: #f9f9ff; color: var(--ink); border-color: #d5d9e8; }
+  .admin .consent { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0; color: var(--ink);
+    font-weight: 500; }
+  .admin .approve .cta.primary { border-color: #74d9b7; }
+  .admin progress { width: 100%; height: 10px; margin-top: 14px; accent-color: #017c65; }
+  .admin .small-action.danger { color: #8a1d3d; border-color: #efc6d3; }
+  .admin .small-action.danger:hover:not(:disabled) { background: #fde8ee; }
+  .admin #models .action-row select { min-width: 0; max-width: 100%; min-height: 40px; }
+  .admin .placement { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
+    padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .admin .placement + .placement { margin-top: 8px; }
+  .admin #store-scope { margin: 0 0 14px; }
+  .admin #models .pill { white-space: nowrap; flex-shrink: 0; }
+  .admin .review { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+    background: #fafbff; }
+  .admin .review-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .admin .reasons { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+  .admin .review blockquote { margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid #9c93ff; background: #f3f2ff;
+    font-size: 13px; }
+  .admin .policy-row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 12px; }
+  .admin .policy-row select, .admin .fields select { min-height: 40px; }
+  .admin #governance .box { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); margin-bottom: 14px; }
+  .admin #governance .box h3 { margin: 0 0 6px; }
+  .admin .settings { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center;
+    max-width: 40rem; margin-top: 10px; }
+  .admin .settings label { color: var(--ink); }
+  .admin .settings input:not([type=checkbox]), .admin .settings select, .admin #net-list { background: #f9f9ff;
+    color: var(--ink); border-color: #d5d9e8; }
+  .admin .settings input[type=checkbox] { width: auto; min-height: 0; justify-self: start; accent-color: #017c65; }
+  .admin #net-list { width: 100%; min-height: 84px; padding: 8px 11px; border: 1px solid #d5d9e8; border-radius: 9px;
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .admin #net-form label { color: var(--muted); font-weight: 600; }
+  .admin #audit { list-style: none; margin: 8px 0 0; padding: 0; max-height: 360px; overflow: auto; font-size: 13px; }
+  .admin #audit li { padding: 6px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }
   @media (max-width: 740px) {
     .admin .hero { min-height: 0; padding: 29px 21px 16px; }
     .admin .hero-visual { max-height: 132px; }
     .admin .gpu-access { grid-template-columns: 1fr; }
+    .admin .inspect { grid-template-columns: 1fr; }
+    .admin .inspect label, .admin .inspect input, .admin .inspect button { grid-row: auto; }
+    .admin .inspect button { justify-self: start; }
+    .admin .fields, .admin .settings { grid-template-columns: 1fr; }
+    .admin .placement { grid-template-columns: minmax(0, 1fr) auto; }
+    .admin .placement .small-action { grid-column: 1 / -1; justify-self: start; }
   }
 </style>
 </head>
@@ -53,8 +120,8 @@
 <main>
   <section class="hero">
     <div class="hero-copy">
-      <h1>Поставщики GPU</h1>
-      <p>Проверяйте подключённые машины и назначайте доверенных поставщиков по ID.</p>
+      <h1>Поставщики и модели</h1>
+      <p>Доверенные GPU этого хаба и модели нашего хранилища: что добавить, одобрить и где разместить.</p>
       <form class="login" id="login">
         <label for="password">Пароль администратора</label>
         <input id="password" type="password" required autocomplete="current-password">
@@ -69,6 +136,7 @@
     </div>
   </section>
   <section id="operator" hidden>
+    <nav class="section-nav" aria-label="Разделы"><a href="#operator">Поставщики</a><a href="#models">Модели</a><a href="#governance">Настройки и журнал</a></nav>
     <div class="operator-head">
       <h2>Подключения</h2>
       <button type="button" class="small-action" id="refresh">Обновить</button>
@@ -84,7 +152,68 @@
     <div class="status-text" id="result" aria-live="polite"></div>
     <div class="grid" id="operator-providers"></div>
   </section>
+  <section id="models" hidden>
+    <div class="operator-head">
+      <h2>Модели в хранилище</h2>
+      <button type="button" class="small-action" id="models-refresh">Обновить</button>
+    </div>
+    <p class="note" id="store-scope"></p>
+    <div class="box add-model">
+      <h3>Добавить модель</h3>
+      <p class="note">Хранилище скачивает только то, что вы одобрили. Сначала проверка: карточка и список файлов с
+        Hugging Face, без скачивания. Затем вы выбираете файлы, принимаете лицензию, и хранилище скачивает ровно этот
+        коммит, сверяет каждый файл с Hugging Face и подписывает манифест. Поставщики берут модели только отсюда.</p>
+      <form class="inspect" id="inspect-form">
+        <label for="repo">Репозиторий Hugging Face</label>
+        <input id="repo" required autocomplete="off" spellcheck="false" placeholder="Qwen/Qwen2.5-0.5B-Instruct-GGUF">
+        <label for="revision">Ветка, тег или коммит</label>
+        <input id="revision" autocomplete="off" spellcheck="false" value="main">
+        <button type="submit" class="cta primary">Проверить</button>
+      </form>
+      <div id="candidate" aria-live="polite"></div>
+    </div>
+    <div class="status-text" id="models-result" aria-live="polite"></div>
+    <h3 class="block">В хранилище</h3>
+    <div class="grid" id="store-models"></div>
+    <h3 class="block">Размещения</h3>
+    <div id="placements"></div>
+  </section>
+  <section id="governance" hidden>
+    <div class="operator-head"><h2>Настройки и журнал</h2></div>
+    <div class="box">
+      <h3>Проверка лицензий</h3>
+      <p class="note">Перед одобрением правила читают id лицензии, а анализатор — её текст: можно ли продавать ответы
+        модели. Наружу уходит только публичный текст лицензии. Вывод — совет; решение о продаже принимаете вы.</p>
+      <form class="settings" id="la-form">
+        <label for="la-enabled">Анализатор включён</label><input id="la-enabled" type="checkbox">
+        <label for="la-preset">Провайдер</label>
+        <select id="la-preset"><option value="deepseek">DeepSeek</option><option value="openrouter">OpenRouter</option>
+          <option value="custom">Другой, OpenAI-совместимый</option></select>
+        <label for="la-base">Базовый URL</label><input id="la-base" autocomplete="off" spellcheck="false">
+        <label for="la-model">Модель</label><input id="la-model" autocomplete="off" spellcheck="false">
+        <label for="la-key">Ключ API</label><input id="la-key" type="password" autocomplete="new-password">
+        <span></span>
+        <div class="action-row"><button type="submit" class="small-action">Сохранить</button>
+          <button type="button" class="small-action" id="la-test">Пробный вызов</button></div>
+      </form>
+    </div>
+    <div class="box">
+      <h3>Доступ к админке</h3>
+      <p class="note" id="net-me"></p>
+      <form id="net-form">
+        <label for="net-list" class="note">Разрешённые адреса и подсети, по одной в строке</label>
+        <textarea id="net-list" spellcheck="false" placeholder="203.0.113.7&#10;198.51.100.0/24"></textarea>
+        <div class="action-row"><button type="submit" class="small-action">Сохранить список</button></div>
+      </form>
+    </div>
+    <div class="box">
+      <h3>Журнал действий</h3>
+      <ul id="audit"></ul>
+    </div>
+    <div class="status-text" id="gov-result" aria-live="polite"></div>
+  </section>
 </main>
 <script src="/admin.js" defer></script>
+<script src="/admin-models.js" defer></script>
 </body>
 </html>

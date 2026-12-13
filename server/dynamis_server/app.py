@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -31,10 +32,12 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from pydantic import ValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 
-from . import billing
+from . import billing, checks, governance, hybrid, private
+from . import seal as sealing
 from .fit import ModelSpec, best_fit, combined
 from .protocol import Load, SessionRequest, State
 from .operator import inference_policy, operator_router, trusted_inference_allowed
+from .earnings import router as earnings_router
 from .site import router as site_router
 
 VERSION = "0.1.2"
@@ -85,6 +88,42 @@ def provider_allowed(pid: str) -> bool:
         except OSError:
             pass
     return OPEN_ENROLLMENT or pid in raw.replace(",", " ").split()
+
+
+PROBATION_MAX = int(os.environ.get("DYNAMIS_PROBATION_MAX", "12"))
+PROBATION_PER_SOURCE = int(os.environ.get("DYNAMIS_PROBATION_PER_SOURCE", "2"))
+
+
+def _trusted_proxy(peer: str) -> bool:
+    """Our nginx reaches the relay through the published loopback port, so the socket peer is loopback or the
+    Docker bridge gateway. DYNAMIS_TRUSTED_PROXIES (comma-separated networks) overrides that default."""
+    nets = [n.strip() for n in os.environ.get("DYNAMIS_TRUSTED_PROXIES", "127.0.0.0/8,::1/128,172.16.0.0/12").split(",")
+            if n.strip()]
+    try:
+        ip = ipaddress.ip_address(peer)
+        return any(ip in ipaddress.ip_network(n, strict=False) for n in nets)
+    except ValueError:
+        return False
+
+
+def _tunnel_source(ws: WebSocket) -> str:
+    """The provider's address. X-Forwarded-For counts only when the socket peer is our proxy, and then only its
+    last hop (the one nginx appended; earlier hops are the client's own claim)."""
+    peer = ws.client.host if ws.client else "-"
+    if not _trusted_proxy(peer):
+        return peer
+    hops = [h.strip() for h in ws.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    return hops[-1] if hops else peer
+
+
+def admitted(pid: str) -> bool:
+    """May this provider keep a tunnel? Approved ones always; anyone while probation enrollment is open."""
+    return provider_allowed(pid) or checks.probation_open()
+
+
+def routable(pid: str) -> bool:
+    status = checks.record.status(pid)
+    return status != "failing" and (provider_allowed(pid) or status == "verified")
 
 
 def bearer(request: Request) -> str:
@@ -149,6 +188,10 @@ class Provider:
     background_requests: set[str] = field(default_factory=set)
     owner_waiting: int = 0
     capacity_changed: asyncio.Event = field(default_factory=asyncio.Event)
+    # Attestation (private.py): the nonce this tunnel may answer once, and the key broker's certificate when it did.
+    attest_nonce: bytes = b""
+    source: str = ""  # the connecting address as nginx saw it (probation limits)
+    cert: dict[str, Any] | None = None
 
     def slots(self) -> int:
         return min(MAX_INFLIGHT, max(1, int(self.load.get("slots", 1))))
@@ -217,6 +260,10 @@ class Provider:
             "seenSecondsAgo": round(time.time() - self.seen_at, 1),
             "reserved": self.reserved(),
             "load": self.load_view(),
+            "privacy": private.privacy_view(self),
+            "placements": s.get("placements"),
+            "checks": checks.record.view(self.id),
+            "approved": provider_allowed(self.id),
         }
 
 
@@ -227,21 +274,29 @@ class Hub:
         self.handshakes = 0
 
     def online(self) -> list[Provider]:
-        return [p for p in self.providers.values() if p.online() and provider_allowed(p.id)]
+        """Every connected provider the relay admits, including providers still on probation."""
+        return [p for p in self.providers.values() if p.online() and admitted(p.id)]
+
+    def serving(self) -> list[Provider]:
+        """Providers that may take buyer traffic: approved or verified by the spot checks, and not failing them."""
+        return [p for p in self.online() if routable(p.id)]
 
     def public(self) -> list[Provider]:
-        return [p for p in self.online() if inference_policy(p.id)[1] == "public"]
+        return [p for p in self.serving() if inference_policy(p.id)[1] == "public"]
 
 
 hub = Hub()
 app = FastAPI(title="DYNAMIS", version=VERSION, docs_url=None, redoc_url=None)
 app.include_router(site_router)
+app.include_router(earnings_router)
 app.include_router(operator_router(hub.online, provider_allowed))
+app.include_router(private.router(hub.online, lambda pid: hub.providers.get(pid), lambda r: _base(r)))
 
 # Public, read-only facts any page may read: who is online, the market's load, the terms. A landing on another origin
 # (the GitHub Pages site) draws the live providers from them. No credentials are involved, so `*` gives nothing away;
 # every other route keeps the browser's same-origin rule.
-PUBLIC_READ = {"/healthz", "/v1/terms", "/v1/providers", "/v1/market/status", "/market/v1/models", "/v1/market/models"}
+PUBLIC_READ = {"/healthz", "/v1/terms", "/v1/providers", "/v1/market/status", "/market/v1/models", "/v1/market/models",
+               "/v1/market/totals", "/v1/checks", "/v1/relay/key"}
 
 
 @app.middleware("http")
@@ -302,10 +357,59 @@ async def providers(request: Request) -> dict[str, Any]:
     return {"providers": [p.public(base) for p in hub.online()]}
 
 
+@app.get("/v1/relay/key")
+async def relay_key() -> dict[str, Any]:
+    """The relay's hybrid signing key (Ed25519 + ML-DSA-65): pin it on the hub to check billing answers."""
+    return {**hybrid.public(), "use": "billing quotes and answers to ModelMarket"}
+
+
+@app.get("/v1/checks")
+async def spot_checks(provider: str | None = None) -> dict[str, Any]:
+    if not checks.record.loaded:
+        checks.record.load()
+    ids = [provider] if provider else sorted({p.id for p in hub.online()} | set(checks.record.data))
+    return {"rules": {"passesToVerify": checks.PASSES_TO_VERIFY, "failsToSuspend": checks.FAILS_TO_SUSPEND,
+                      "everySeconds": checks.interval(), "probationEnrollment": checks.probation_open(),
+                      "proves": "the provider answers a fresh random code; it does not prove which weights answered"},
+            "providers": {pid: checks.record.view(pid) for pid in ids},
+            "recent": checks.record.recent(provider, 50)}
+
+
+async def _check_send(p: Provider, body: dict[str, Any]) -> tuple[int, Any]:
+    response = await _forward(p, "POST", "/v1/chat/completions", {"content-type": "application/json"},
+                              json.dumps(body).encode(), None, audience="hub")
+    if isinstance(response, StreamingResponse):
+        raw = bytearray()
+        async for chunk in response.body_iterator:
+            raw.extend(chunk)
+            if len(raw) > 256 * 1024:
+                break
+    else:
+        raw = response.body
+    try:
+        return response.status_code, json.loads(bytes(raw))
+    except ValueError:
+        return response.status_code, None
+
+
+def _check_skip(p: Provider) -> bool:
+    return (p.state.get("status") == "paused" or p.reserved() or inference_policy(p.id)[1] == "owner"
+            or not p.background_can_start())
+
+
+_checks_task: asyncio.Task | None = None
+
+
+def _start_checks() -> None:
+    global _checks_task
+    if os.environ.get("DYNAMIS_CHECKS", "on") != "off" and (_checks_task is None or _checks_task.done()):
+        _checks_task = asyncio.create_task(checks.loop(hub.online, _check_skip, _check_send))
+
+
 @app.get("/v1/providers/{pid}")
 async def provider(pid: str, request: Request) -> dict[str, Any]:
     p = hub.providers.get(pid)
-    if not p or not p.online() or not provider_allowed(p.id):
+    if not p or not p.online() or not admitted(p.id):
         raise HTTPException(404, "provider not online")
     return p.public(_base(request))
 
@@ -427,22 +531,34 @@ async def tunnel(ws: WebSocket) -> None:
         return
     finally:
         hub.handshakes -= 1
-    if not provider_allowed(pid):
+    if not admitted(pid):
         await ws.close(code=4403, reason="provider approval required")
         return
+    source = _tunnel_source(ws)
+    if not provider_allowed(pid) and pid not in hub.providers:
+        # Strangers on probation share a bounded part of the relay, and one address gets at most a few tunnels,
+        # so nobody can crowd approved providers out of MAX_TUNNELS.
+        strangers = [p for p in hub.providers.values() if not provider_allowed(p.id)]
+        if (len(strangers) >= PROBATION_MAX
+                or sum(1 for p in strangers if p.source == source) >= PROBATION_PER_SOURCE):
+            await ws.close(code=1013, reason="probation slots are full; try again later")
+            return
     if len(hub.providers) >= MAX_TUNNELS and pid not in hub.providers:
         await ws.close(code=1013)
         return
     old = hub.providers.get(pid)
     if old:
         await _close_quietly(old.ws)
-    p = Provider(id=pid, public_key=pub, ws=ws, connected_at=time.time())
+    p = Provider(id=pid, public_key=pub, ws=ws, connected_at=time.time(), attest_nonce=secrets.token_bytes(32),
+                 source=source)
     hub.providers[pid] = p
+    _start_checks()
     try:
-        await ws.send_json({"type": "welcome", "provider": pid, "path": f"/p/{pid}/", "pilot": PILOT})
+        await ws.send_json({"type": "welcome", "provider": pid, "path": f"/p/{pid}/", "pilot": PILOT,
+                            "attestNonce": sealing.b64e(p.attest_nonce)})
         while True:
             msg = await ws.receive_json()
-            if not provider_allowed(pid):
+            if not admitted(pid):
                 await ws.close(code=4403, reason="provider approval revoked")
                 return
             if not isinstance(msg, dict):
@@ -453,6 +569,9 @@ async def tunnel(ws: WebSocket) -> None:
                 p.seen_at = time.time()
             if kind == "state" and len(json.dumps(msg)) <= MAX_STATE:
                 p.state = State.model_validate(msg).model_dump(exclude_none=True)
+                checked = private.checked_seal(pid, pub, p.state.pop("seal", None))
+                if checked:
+                    p.state["seal"] = checked
                 p.seen_at = time.time()
                 if "load" in p.state:
                     p.load, p.load_at = p.state.pop("load"), time.time()
@@ -474,6 +593,15 @@ async def tunnel(ws: WebSocket) -> None:
                 q.put_nowait(msg)
             elif kind == "ping":
                 await ws.send_json({"type": "pong"})
+            elif kind == "attest" and len(json.dumps(msg)) <= 256 * 1024:
+                async def attested(m=msg):
+                    try:
+                        await ws.send_json(await private.on_attest(p, m))
+                    except (RuntimeError, WebSocketDisconnect):
+                        pass
+                asyncio.create_task(attested())
+            elif kind == "placement" and len(json.dumps(msg)) <= 4096:
+                private.on_placement(p, msg)
     except (WebSocketDisconnect, RuntimeError):
         pass
     except (ValueError, ValidationError, RecursionError):
@@ -662,7 +790,7 @@ async def _forward(p: Provider, method: str, path: str, headers: dict[str, str],
 @app.api_route("/p/{pid}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
 async def relay(pid: str, path: str, request: Request):
     p = hub.providers.get(pid)
-    if not p or not p.online() or not provider_allowed(p.id):
+    if not p or not p.online() or not routable(p.id):
         return JSONResponse({"error": "provider_offline", "detail": "this provider is not connected now"}, status_code=503)
     if p.reserved():
         return JSONResponse({"error": "provider_reserved", "detail": "this GPU is rented for a session right now"}, status_code=423, headers={"Retry-After": str(int(p.reserved_until - time.time()))})
@@ -670,7 +798,7 @@ async def relay(pid: str, path: str, request: Request):
         return JSONResponse({
             "name": p.name, "provider": p.id, "agent": f"dynamis-agent/{p.state.get('agent', 'unknown')}",
             "endpoints": sorted(INFERENCE_PATHS), "models": p.state.get("models", []), "pilot": PILOT,
-            "note": "The provider sees the contents of inference requests.",
+            "privacy": private.privacy_view(p), "note": private.PRIVACY_NOTE[private.tier(p)],
         }, headers={**RELAY_HEADERS, "x-dynamis-provider": p.id})
     owner = (request.method == "POST" and f"/{path}" in INFERENCE_PATHS - {"/v1/models"}
              and trusted_inference_allowed(request, pid))
@@ -699,23 +827,27 @@ def _service_seconds(m: dict[str, Any], body: dict[str, Any], prompt_size: int) 
     return prompt / max(prefill, 1) + out / max(gen, 0.5)
 
 
-def _ranked(model: str | None, kind: str, body: dict[str, Any], *,
-            audience: Literal["hub", "public"] = "public") -> list[tuple[float, float, float, Provider, str]]:
+def _ranked(model: str | None, kind: str, body: dict[str, Any], *, audience: Literal["hub", "public"] = "public",
+            confidential: bool = False) -> list[tuple[float, float, float, Provider, str]]:
     """(finish, wait, service, provider, model id) for every provider that may take this body, soonest finish first.
     Wait comes from the provider's own load report; a heavy body waits for a heavy slot (one slot stays light)."""
     needs_tools = bool(body.get("tools"))
     out = []
     prompt_size = len(json.dumps(body))
-    for p in hub.online():
+    for p in hub.serving():
         trusted, access = inference_policy(p.id)
         if access == "owner" or (audience == "public" and access != "public"):
             continue
         if p.reserved() or p.state.get("status") == "paused":
             continue
+        if confidential and private.tier(p) != "confidential":
+            continue  # never fall back to a provider that could read the request
         best = None
         for m in p.state.get("models", []):
             if (m.get("kind") == "embed") != (kind == "embed"):
                 continue
+            if audience == "public" and m.get("storeModel") and not governance.sale_allowed(m["storeModel"]):
+                continue  # a store model whose licence the operator did not clear for sale serves this hub only
             if needs_tools and m.get("tools") is False:
                 continue
             if m.get("engine") == "lmstudio" and not m.get("loaded"):
@@ -767,11 +899,14 @@ async def market_models() -> dict[str, Any]:
     models: dict[str, dict[str, Any]] = {}
     for p in hub.public():
         for m in p.state.get("models", []):
-            if not _servable(p, m):
+            if not _servable(p, m) or (m.get("storeModel") and not governance.sale_allowed(m["storeModel"])):
                 continue
             e = models.setdefault(m["id"], {"id": m["id"], "kind": m.get("kind", "chat"), "providers": 0, "loadedOn": 0,
-                                            "tools": None, "contextLength": None, "reasoning": False})
+                                            "tools": None, "contextLength": None, "reasoning": False,
+                                            "confidentialOn": 0, "contentDigest": None})
             e["providers"] += 1
+            e["confidentialOn"] += 1 if private.tier(p) == "confidential" else 0
+            e["contentDigest"] = e["contentDigest"] or m.get("contentDigest")
             e["loadedOn"] += 1 if m.get("loaded") else 0
             if isinstance(m.get("tools"), bool):
                 e["tools"] = bool(e["tools"]) or m["tools"]
@@ -807,7 +942,11 @@ async def _market_call(request: Request, path: str, kind: str, allow_stream: boo
         raise HTTPException(400, "max_tokens must be an integer from 1 to 65536")
     # The federation node signs whole answers, so its routes stay buffered. The OpenAI-compatible base streams when the
     # client asks: an SDK that sends stream=true and receives one JSON object reads an empty answer and no error.
-    body["stream"] = bool(allow_stream and body.get("stream") is True)
+    privacy = body.pop("privacy", "any")
+    if privacy not in ("any", "confidential"):
+        raise HTTPException(400, 'privacy must be "any" or "confidential"')
+    confidential = privacy == "confidential"
+    body["stream"] = bool(allow_stream and body.get("stream") is True and not confidential)
     if model is not None and not _model_known(model):
         return JSONResponse({"error": {"message": f"The model {model!r} is not offered on the market now; "
                                                   "GET /market/v1/models lists the models that are.",
@@ -816,15 +955,22 @@ async def _market_call(request: Request, path: str, kind: str, allow_stream: boo
     started = time.monotonic()
     tried_busy: set[str] = set()
     while True:
-        ranked = _ranked(model, kind, body)
+        ranked = _ranked(model, kind, body, confidential=confidential)
         if not ranked:
+            if confidential:
+                return JSONResponse({"error": "no_confidential_provider", "detail": (
+                    "no attested confidential provider offers this now. The request was not sent anywhere: every other "
+                    "provider could read it. GET /v1/privacy lists the tiers.")}, status_code=503)
             detail = f"no online provider offers {model!r} now" if model else f"no online provider offers a {kind} model now"
             return JSONResponse({"error": "no_provider", "detail": detail, "models": (await market_models())["models"]}, status_code=503)
         ready = [r for r in ranked if r[1] <= 0 and r[3].id not in tried_busy]
         if ready:
             _, _, service, p, model_id = ready[0]
             out = dict(body, model=model_id)
-            res = await _forward(p, "POST", path, {"content-type": "application/json"}, json.dumps(out).encode(), request)
+            if confidential:
+                res = await _sealed_forward(p, path, out, request)
+            else:
+                res = await _forward(p, "POST", path, {"content-type": "application/json"}, json.dumps(out).encode(), request)
             if res.status_code != 429:
                 res.headers["x-dynamis-expected-seconds"] = str(round(service))
                 return res
@@ -845,6 +991,58 @@ async def _market_call(request: Request, path: str, kind: str, allow_stream: boo
             pass
         if request is not None and await request.is_disconnected():
             return Response(status_code=499)
+
+
+async def _sealed_forward(p: Provider, path: str, body: dict[str, Any], request: Request, *,
+                          audience: Audience = "public") -> Response:
+    """Seal a body to the provider's certified enclave key, send it, open the answer. The relay reads the request (it
+    is ours); the provider's host cannot."""
+    key = sealing.b64d((p.state.get("seal") or {}).get("publicKey"), 32)
+    env, rkey = sealing.seal_request(key, body, path=path, provider=p.id)
+    res = await _forward(p, "POST", "/dynamis/sealed", {"content-type": "application/json"}, json.dumps(env).encode(),
+                         request, audience=audience)
+    if res.status_code != 200 or not isinstance(res, Response) or isinstance(res, StreamingResponse):
+        return res
+    try:
+        status, plain = private.open_sealed_answer(res.body, rkey, env["aad"])
+    except (ValueError, KeyError, TypeError):
+        return JSONResponse({"error": "invalid_sealed_answer"}, status_code=502)
+    return Response(plain, status_code=status, headers={**RELAY_HEADERS, "content-type": "application/json",
+                                                        "x-dynamis-provider": p.id, "x-dynamis-privacy": "confidential"})
+
+
+@app.post("/market/v1/sealed")
+async def market_sealed(request: Request):
+    """End-to-end sealed request from a buyer (clients/python/dynamis_seal.py). The relay reads only the envelope's
+    routing facts and passes the rest unchanged to the provider it names. Open to everyone in the pilot; with paid
+    inference on, only the operator's trusted-inference credential may use it (tokens inside a sealed answer cannot be
+    metered by the relay)."""
+    env = await json_object(request)
+    aad = env.get("aad") if isinstance(env.get("aad"), dict) else {}
+    if env.get("v") != sealing.VERSION or aad.get("path") not in private.SEALED_PATHS:
+        raise HTTPException(400, "not a DYNAMIS sealed request for chat or embeddings")
+    pid = str(aad.get("provider"))
+    owner = trusted_inference_allowed(request, pid)
+    if not PILOT and not owner:
+        raise HTTPException(503, "Sealed requests are not metered yet; with paid inference on they are open to the operator only.")
+    p = hub.providers.get(pid)
+    if not p or not p.online() or not routable(p.id) or (not owner and inference_policy(p.id)[1] != "public"):
+        return JSONResponse({"error": "provider_offline", "detail": "the provider this request is sealed to is not "
+                                                                    "available; fetch /v1/seal/keys and seal again"}, status_code=503)
+    if (p.state.get("seal") or {}).get("kid") != env.get("kid"):
+        return JSONResponse({"error": "stale_seal_key", "detail": "the provider has another seal key now"}, status_code=409)
+    if p.reserved() or p.state.get("status") == "paused":
+        return _busy()
+    res = await _forward(p, "POST", "/dynamis/sealed", {"content-type": "application/json"}, json.dumps(env).encode(), request,
+                         audience="owner" if owner else "public")
+    res.headers["x-dynamis-privacy"] = private.tier(p)
+    return res
+
+
+@app.get("/client/dynamis_seal.py", response_class=PlainTextResponse)
+async def seal_client() -> PlainTextResponse:
+    return PlainTextResponse((Path(__file__).parent / "seal.py").read_text(encoding="utf-8"),
+                             headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/v1/market/status")
@@ -897,34 +1095,65 @@ async def market_openai_chat(request: Request):
     return await _market_call(request, "/v1/chat/completions", "chat", allow_stream=True)
 
 
-def _paid_quote(body: dict, *, provider_id: str | None = None) -> dict:
+def _model_publisher(provider_id: str, model_id: str) -> dict[str, Any] | None:
+    """The royalty terms of a store model this provider serves through a ready placement, from the store's signed
+    manifest (private.placements caches them at placement time)."""
+    for rec in private.placements.values():
+        pub = rec.get("publisher")
+        if (rec.get("provider") == provider_id and rec.get("status") == "ready" and isinstance(pub, dict)
+                and model_id in (rec.get("servedAs"), rec.get("model"))
+                and isinstance(pub.get("wallet"), str) and isinstance(pub.get("royaltyUsdPerMOut"), (int, float))
+                and 0 < pub["royaltyUsdPerMOut"] <= 10):
+            return pub
+    return None
+
+
+def _paid_quote(body: dict, *, provider_id: str | None = None, max_rate: int | None = None) -> dict:
     model = body.get("model")
     if not isinstance(model, str) or not model or len(model) > 256:
         raise HTTPException(400, "a model ID is required for paid chat")
     limit = body.get("max_tokens", 512)
     if type(limit) is not int or not 1 <= limit <= 4096 or body.get("stream") is True:
         raise HTTPException(400, "paid chat requires stream=false and max_tokens from 1 to 4096")
-    for _, wait, _, provider, model_id in _ranked(model, "chat", body):
-        if (wait > 0 or not provider_allowed(provider.id) or not provider.state.get("wallet")
+    privacy = body.get("privacy", "any")
+    if privacy not in ("any", "confidential"):
+        raise HTTPException(400, 'privacy must be "any" or "confidential"')
+    confidential = privacy == "confidential"
+    wanted = None if model == "any" else model  # "any": the soonest loaded chat model of a market provider
+    for _, wait, _, provider, model_id in _ranked(wanted, "chat", body, confidential=confidential):
+        if (wait > 0 or not routable(provider.id) or not provider.state.get("wallet")
                 or (provider_id is not None and provider.id != provider_id)):
             continue
         tariff = next((t for t in provider.state.get("tariffs", [])
                        if t.get("capability") == "gpu.chat@v1" and t.get("unit") == "per_m_out" and t.get("price", 0) > 0), None)
         if tariff is not None:
-            rate = int(Decimal(str(buyer_price(tariff["price"]))) * 1_000_000)
-            if rate > 0:
-                return {"provider": provider.id, "model": model_id, "rate_micro_usd": rate,
-                        "max_tokens": limit, "wallet": provider.state["wallet"]}
+            publisher = _model_publisher(provider.id, model_id)
+            royalty = Decimal(str(publisher["royaltyUsdPerMOut"])) if publisher else Decimal(0)
+            price = Decimal(str(tariff["price"])) + royalty
+            rate = int(Decimal(str(buyer_price(float(price)))) * 1_000_000)
+            if rate > 0 and (max_rate is None or rate <= max_rate):
+                own = int(Decimal(str(tariff["price"])) * 1_000_000)
+                quote = {"provider": provider.id, "model": model_id, "rate_micro_usd": rate,
+                         "provider_rate_micro_usd": min(own, rate), "max_tokens": limit,
+                         "wallet": provider.state["wallet"]}
+                if publisher:
+                    quote |= {"publisher_wallet": publisher["wallet"],
+                              "publisher_rate_micro_usd": min(int(royalty * 1_000_000), rate - quote["provider_rate_micro_usd"])}
+                return quote | ({"privacy": "confidential"} if confidential else {})
+    if confidential:
+        raise HTTPException(503, "no attested confidential provider offers this model now; nothing was sent")
     raise HTTPException(503, "no ready paid provider offers this model")
 
 
 @app.post("/v1/internal/billing/chat/quote", include_in_schema=False)
 async def paid_chat_quote(request: Request) -> dict:
     doc = billing.verified_body(await json_object(request), "quote")
-    body, provider_id = doc.get("request"), doc.get("provider")
-    if not isinstance(body, dict) or (provider_id is not None and not isinstance(provider_id, str)):
+    body, provider_id, max_rate = doc.get("request"), doc.get("provider"), doc.get("max_rate_micro_usd")
+    if (not isinstance(body, dict) or (provider_id is not None and not isinstance(provider_id, str))
+            or (max_rate is not None and (type(max_rate) is not int or max_rate <= 0))):
         raise HTTPException(400, "invalid paid chat request")
-    return _paid_quote(body, provider_id=provider_id)
+    quote = _paid_quote(body, provider_id=provider_id, max_rate=max_rate)
+    return hybrid.sign(quote | ({"max_rate_micro_usd": max_rate} if max_rate is not None else {}))
 
 
 @app.post("/v1/internal/billing/chat/complete", include_in_schema=False)
@@ -933,10 +1162,34 @@ async def paid_chat_complete(request: Request) -> Response:
     body, quote = document.get("request"), document.get("quote")
     if not isinstance(body, dict) or not isinstance(quote, dict) or not isinstance(quote.get("provider"), str):
         raise HTTPException(400, "invalid paid chat request")
-    if _paid_quote(body, provider_id=quote["provider"]) != quote:
+    quote = {k: v for k, v in quote.items() if k not in hybrid.SIGNATURE_FIELDS}
+    max_rate = quote.get("max_rate_micro_usd")
+    fresh = _paid_quote(body, provider_id=quote["provider"], max_rate=max_rate if type(max_rate) is int else None)
+    if fresh | ({"max_rate_micro_usd": max_rate} if max_rate is not None else {}) != quote:
         raise HTTPException(503, "Dynamis billing quote has changed")
-    wire = dict(body, stream=False, max_tokens=quote["max_tokens"])
-    return await _buffered_inference(hub.providers[quote["provider"]], "/v1/chat/completions", wire, request)
+    wire = {k: v for k, v in body.items() if k != "privacy"} | {"stream": False, "max_tokens": quote["max_tokens"],
+                                                                 "model": quote["model"]}
+    if quote.get("privacy") == "confidential":
+        answer = await _sealed_forward(hub.providers[quote["provider"]], "/v1/chat/completions", wire, request)
+    else:
+        answer = await _buffered_inference(hub.providers[quote["provider"]], "/v1/chat/completions", wire, request)
+    return _signed_answer(answer, quote)
+
+
+def _signed_answer(answer: Response, quote: dict) -> Response:
+    """A successful billed answer, signed by the relay together with the quote it was served under, so the hub pays
+    out only from usage and wallets the relay vouched for."""
+    if not 200 <= answer.status_code < 300:
+        return answer
+    try:
+        doc = json.loads(bytes(answer.body))
+    except (ValueError, AttributeError):
+        return answer
+    if not isinstance(doc, dict):
+        return answer
+    signed = hybrid.sign({**doc, "dynamis_quote": quote})
+    return Response(json.dumps(signed, ensure_ascii=False).encode(), status_code=answer.status_code,
+                    media_type="application/json")
 
 
 async def _buffered_inference(provider: Provider, path: str, wire: dict, request: Request, *,

@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.1.5"
+const version = "0.2.10"
 
 const maxConcurrent = 16
 
@@ -57,6 +57,20 @@ type Config struct {
 	ElectricityPerKwh float64  `json:"electricityPerKwh"`
 	// Paused by the owner (panel, app or -pause); kept across restarts.
 	Paused bool `json:"paused,omitempty"`
+	// Placements (place.go): whether the DYNAMIS operator may put store models on this GPU, within Schedule.DiskGb.
+	AcceptPlacements  bool     `json:"acceptPlacements,omitempty"`
+	StoreKeys         []string `json:"storeKeys,omitempty"`  // extra store signing keys (base64 Ed25519)
+	StoreBases        []string `json:"storeBases,omitempty"` // extra store URLs besides the server's own /store
+	LmstudioModelsDir string   `json:"lmstudioModelsDir,omitempty"`
+	// Isolation (isolation.go): how the owner separated this agent and its engine from their own files: machine, vm
+	// or user. Placements need it; the agent checks what it can, the rest is the owner's statement.
+	Isolation string `json:"isolation,omitempty"`
+	// Enclave mode (attest.go): only inside an AMD SEV-SNP confidential VM with an NVIDIA CC GPU.
+	// PlacedOnly: serve store placements only, never the owner's own engine models (a dedicated store host).
+	PlacedOnly         bool   `json:"placedOnly,omitempty"`
+	Enclave            bool   `json:"enclave,omitempty"`
+	TsmPath            string `json:"tsmPath,omitempty"`
+	GpuEvidenceCommand string `json:"gpuEvidenceCommand,omitempty"`
 }
 
 type Gpu struct {
@@ -68,25 +82,30 @@ type Gpu struct {
 }
 
 type agent struct {
-	cfg          Config
-	key          ed25519.PrivateKey
-	engine       string
-	engineTag    string
-	mu           sync.Mutex
-	ws           *wsConn
-	served       int
-	tokens       int
-	tokSec       float64
-	providerID   string
-	inflight     map[string]context.CancelFunc // rid -> stop the engine request when the buyer is gone
-	reasoning    map[string]bool               // models seen answering with hidden thinking (reasoning_content)
-	showCache    map[string]map[string]any     // Ollama /api/show facts per model
-	jobs         []Job
-	jobs_        map[string]job      // running requests, for the load view (load.go)
-	samples      map[string][]sample // recent request sizes and times per model (load.go)
-	paused       bool
-	pilotOff     bool
-	stateChanged chan struct{} // asks the tunnel heartbeat to publish refreshed model state
+	cfg           Config
+	key           ed25519.PrivateKey
+	engine        string
+	engineTag     string
+	engineVersion string // Ollama's /api/version at start; empty when unknown
+	mu            sync.Mutex
+	ws            *wsConn
+	served        int
+	tokens        int
+	tokSec        float64
+	providerID    string
+	inflight      map[string]context.CancelFunc // rid -> stop the engine request when the buyer is gone
+	reasoning     map[string]bool               // models seen answering with hidden thinking (reasoning_content)
+	showCache     map[string]map[string]any     // Ollama /api/show facts per model
+	jobs          []Job
+	jobs_         map[string]job      // running requests, for the load view (load.go)
+	samples       map[string][]sample // recent request sizes and times per model (load.go)
+	paused        bool
+	pilotOff      bool
+	stateChanged  chan struct{}     // asks the tunnel heartbeat to publish refreshed model state
+	seal          *sealKeys         // key for sealed requests (seal.go)
+	placed        map[string]placed // store models placed here, by store id (place.go)
+	cert          map[string]any    // the key broker's certificate, enclave mode only (attest.go)
+	nextNonce     []byte
 }
 
 func homeDir() string {
@@ -247,20 +266,57 @@ func validateEngine(raw string) bool {
 }
 
 func findEngine(cfg Config) (string, string) {
-	cands := []struct{ url, tag string }{{"http://127.0.0.1:11434", "ollama"}, {"http://127.0.0.1:1234", "lmstudio"}, {"http://127.0.0.1:8080", "llama.cpp"}}
-	if cfg.Engine != "" {
-		cands = append([]struct{ url, tag string }{{strings.TrimRight(cfg.Engine, "/"), "custom"}}, cands...)
-	}
 	c := engineClient(3 * time.Second)
+	if cfg.Engine != "" {
+		// An engine the owner named is the only one. Falling back to another port could reach an engine of another
+		// account on this computer (127.0.0.1 is shared by all of them), which is what -isolation user keeps apart.
+		url := strings.TrimRight(cfg.Engine, "/")
+		if !engineAnswers(c, url+"/v1/models") {
+			return "", ""
+		}
+		return url, engineKind(c, url)
+	}
+	cands := []struct{ url, tag string }{{"http://127.0.0.1:11434", "ollama"}, {"http://127.0.0.1:1234", "lmstudio"}, {"http://127.0.0.1:8080", "llama.cpp"}}
 	for _, e := range cands {
-		if r, err := c.Get(e.url + "/v1/models"); err == nil {
-			r.Body.Close()
-			if r.StatusCode == 200 {
-				return e.url, e.tag
-			}
+		if engineAnswers(c, e.url+"/v1/models") {
+			return e.url, e.tag
 		}
 	}
 	return "", ""
+}
+
+func engineAnswers(c *http.Client, url string) bool {
+	r, err := c.Get(url)
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	return r.StatusCode == 200
+}
+
+// engineKind tells Ollama and LM Studio apart by their own APIs, so a named engine still takes placements.
+func engineKind(c *http.Client, url string) string {
+	if r, err := c.Get(url + "/api/version"); err == nil {
+		var v struct {
+			Version string `json:"version"`
+		}
+		ok := r.StatusCode == 200 && json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&v) == nil && v.Version != ""
+		r.Body.Close()
+		if ok {
+			return "ollama"
+		}
+	}
+	if r, err := c.Get(url + "/api/v1/models"); err == nil {
+		var list struct {
+			Models *[]json.RawMessage `json:"models"`
+		}
+		ok := r.StatusCode == 200 && json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&list) == nil && list.Models != nil
+		r.Body.Close()
+		if ok {
+			return "lmstudio"
+		}
+	}
+	return "custom"
 }
 
 func (a *agent) models() []map[string]any {
@@ -291,7 +347,14 @@ func (a *agent) modelsContext(ctx context.Context) []map[string]any {
 		if strings.Contains(strings.ToLower(m.ID), "embed") {
 			kind = "embed"
 		}
-		out = append(out, map[string]any{"id": m.ID, "engine": a.engineTag, "kind": kind, "installed": true})
+		id := a.storeID(m.ID)
+		if a.cfg.PlacedOnly && id == m.ID && !a.isPlaced(id) {
+			continue
+		}
+		if k := a.placedKind(id); k != "" {
+			kind = k // a placed model's kind is the one the store signed, not a guess from its name
+		}
+		out = append(out, map[string]any{"id": id, "engine": a.engineTag, "kind": kind, "installed": true})
 	}
 	return out
 }
@@ -322,7 +385,11 @@ func (a *agent) state() frame {
 	a.mu.Unlock()
 	f := frame{"type": "state", "name": publicName(a.providerID), "status": status, "gpu": gpu, "models": a.engineModels(),
 		"tariffs": []map[string]any{{"capability": "gpu.chat@v1", "price": cfg.PricePerMOut, "unit": "per_m_out"}},
-		"agent":   version, "os": runtime.GOOS + "/" + runtime.GOARCH, "engine": a.engineTag, "pilot": pilot}
+		"agent":   version, "os": runtime.GOOS + "/" + runtime.GOARCH, "engine": a.engineTag, "pilot": pilot,
+		"placements": a.placementCaps()}
+	if a.seal != nil {
+		f["seal"] = a.seal.announce(a.providerID, a.key)
+	}
 	if cfg.Wallet != "" {
 		f["wallet"] = cfg.Wallet
 	}
@@ -377,6 +444,7 @@ func (a *agent) connectOnce() error {
 	var w struct {
 		Type, Provider, Path string
 		Pilot                *bool
+		AttestNonce          string
 	}
 	if json.Unmarshal(raw, &w) != nil || w.Type != "welcome" || w.Provider != providerID(a.key) || w.Path != "/p/"+w.Provider+"/" {
 		return errors.New("invalid welcome from the server")
@@ -388,6 +456,9 @@ func (a *agent) connectOnce() error {
 	base := strings.Replace(strings.Replace(strings.TrimSuffix(a.cfg.Server, "/v1/tunnel"), "wss://", "https://", 1), "ws://", "http://", 1)
 	log.Printf("connected as %s: buyers reach this computer at %s%s", w.Provider, base, w.Path)
 	log.Printf("dashboard: %s/", base)
+	if nonce, err := base64.StdEncoding.DecodeString(w.AttestNonce); err == nil && len(nonce) > 0 {
+		go a.attest(nonce)
+	}
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -424,6 +495,12 @@ func (a *agent) connectOnce() error {
 				continue
 			}
 			a.startRequest(connection, rid, m, ws.WriteText)
+		case "place":
+			go a.place(connection, raw)
+		case "unplace":
+			go a.unplace(raw)
+		case "attested":
+			a.onAttested(raw)
 		case "cancel": // the buyer went away or the server gave up waiting
 			rid, _ := m["rid"].(string)
 			a.mu.Lock()
@@ -489,6 +566,16 @@ func (a *agent) handle(ctx context.Context, rid string, m frame, send func(frame
 		_ = send(frame{"type": "response", "rid": rid, "status": 503, "headers": map[string]string{"content-type": "application/json", "retry-after": "600"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"paused","detail":"the owner has paused this provider or it is outside its working hours"}`))})
 		return
 	}
+	if plain == "/dynamis/sealed" && method == "POST" && a.seal != nil {
+		encoded, _ := m["body"].(string)
+		raw, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil || len(raw) > maxBodyBytes*2 {
+			_ = send(frame{"type": "response", "rid": rid, "status": 400})
+			return
+		}
+		a.handleSealed(ctx, rid, raw, send)
+		return
+	}
 	if !allowed[plain] || (plain == "/v1/models" && method != "GET") || (plain != "/v1/models" && method != "POST") {
 		_ = send(frame{"type": "response", "rid": rid, "status": 404, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"not_found"}`))})
 		return
@@ -510,7 +597,7 @@ func (a *agent) handle(ctx context.Context, rid string, m frame, send func(frame
 			_ = send(frame{"type": "response", "rid": rid, "status": 400, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(msg)})
 			return
 		}
-		body = checked
+		body = a.toEngine(checked)
 	}
 	if method == "POST" && a.wouldLoadContext(ctx, body) {
 		_ = send(frame{"type": "response", "rid": rid, "status": 503, "headers": map[string]string{"content-type": "application/json", "retry-after": "60"}, "body": base64.StdEncoding.EncodeToString([]byte(`{"error":"model_not_loaded","detail":"this provider serves only the models its owner has loaded; this one is not loaded now"}`))})
@@ -572,6 +659,9 @@ func (a *agent) handle(ctx context.Context, rid string, m frame, send func(frame
 		}
 	}
 	_ = send(frame{"type": "end", "rid": rid})
+	if resp.StatusCode >= 500 {
+		a.crashed(mreq.Model, all)
+	}
 	tokens := a.account(all, time.Since(start))
 	if resp.StatusCode == 200 {
 		var u struct {
@@ -757,6 +847,7 @@ func (a *agent) engineModels() []map[string]any {
 			}
 			if json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&b) == nil {
 				for _, m := range b.Data {
+					m.ID = a.storeID(m.ID)
 					loaded[m.ID] = m.State == "loaded"
 					ctx := m.MaxContextLength
 					if m.LoadedContextLength > 0 {
@@ -774,6 +865,7 @@ func (a *agent) engineModels() []map[string]any {
 	case "ollama":
 		if running, err := a.ollamaRunning(context.Background(), c); err == nil {
 			for _, m := range running {
+				m.Name, m.Model = a.storeID(m.Name), a.storeID(m.Model)
 				loaded[m.Name], loaded[m.Model] = true, true
 				activeContext[m.Name], activeContext[m.Model] = m.ContextLength, m.ContextLength
 			}
@@ -797,6 +889,11 @@ func (a *agent) engineModels() []map[string]any {
 	for _, m := range base {
 		id := m["id"].(string)
 		row := map[string]any{"id": id, "name": id, "installed": true, "loaded": loaded[id], "engine": a.engineTag, "kind": m["kind"], "license": "", "source": a.engineTag}
+		a.mu.Lock()
+		if p, ok := a.placed[id]; ok {
+			row["source"], row["storeModel"], row["contentDigest"] = "store", p.Model, p.ContentDigest
+		}
+		a.mu.Unlock()
 		for k, v := range extra[id] {
 			row[k] = v
 		}
@@ -838,6 +935,12 @@ func main() {
 	cliResume := flag.Bool("resume", false, "serve buyers again")
 	cliPanel := flag.Bool("panel", false, "open the web panel (or print how to reach it over SSH)")
 	setOnly := flag.Bool("set", false, "save the given settings (-wallet, -site, ...) and exit; -wallet clear removes the address")
+	acceptPlacements := flag.String("accept-placements", "", "on: let the DYNAMIS operator place store models on this GPU (within the disk you gave); off: refuse")
+	placedOnly := flag.String("placed-only", "", "on: serve only models placed from the DYNAMIS store, never this computer's own models")
+	serviceName := flag.String("service", "", "run as the Windows service of this name (the Windows isolated install)")
+	engineExe := flag.String("engine-exe", "", "with -service: start this engine (ollama.exe serve) as the service's child and keep it running")
+	isolation := flag.String("isolation", "", "how this agent and its engine are kept from your own files: machine (a computer of their own), vm (a VM without shared folders), user (a separate OS account running both) or sandbox (the engine under an OS sandbox in your account); off clears it. Placements need one")
+	enclave := flag.Bool("enclave", false, "run as the agent inside an AMD SEV-SNP confidential VM (keeps the seal key in memory, attests)")
 	flag.Parse()
 	if *cliStatus || *cliPause || *cliResume || *cliPanel || *setOnly || *showID || *showVersion {
 		attachConsole()
@@ -903,6 +1006,38 @@ func main() {
 			log.Fatal("-warm-model must be an installed local Ollama model name or off")
 		}
 	}
+	switch *acceptPlacements {
+	case "on":
+		cfg.AcceptPlacements = true
+	case "off":
+		cfg.AcceptPlacements = false
+	case "":
+	default:
+		log.Fatal("-accept-placements takes on or off")
+	}
+	if *enclave {
+		cfg.Enclave = true
+	}
+	if *placedOnly != "" {
+		cfg.PlacedOnly = *placedOnly == "on"
+	}
+	switch *isolation {
+	case "":
+	case "off":
+		cfg.Isolation = ""
+	case "machine", "vm", "user", "sandbox":
+		cfg.Isolation = *isolation
+	default:
+		log.Fatal("-isolation takes machine, vm, user, sandbox or off")
+	}
+	if cfg.AcceptPlacements {
+		if err := isolationProblem(cfg.Isolation, cfg.Engine); err != nil {
+			if *acceptPlacements == "on" || *isolation != "" {
+				log.Fatalf("placements stay off: %v", err)
+			}
+			log.Printf("placements stay off: %v", err)
+		}
+	}
 	if *setOnly {
 		if err := saveConfig(dir, cfg); err != nil {
 			log.Fatal(err)
@@ -914,6 +1049,24 @@ func main() {
 		}
 		return
 	}
+	if *serviceName != "" {
+		// The Windows isolated install: the service control manager runs the agent, and the agent runs the engine.
+		err := runService(*serviceName, func() {
+			if *engineExe != "" {
+				go superviseEngine(*engineExe)
+			}
+			runAgent(dir, cfg)
+		}, stopEngine)
+		if err != nil {
+			log.Fatalf("-service: %v (start it with sc.exe or Start-Service, not from a console)", err)
+		}
+		return
+	}
+	runAgent(dir, cfg)
+}
+
+// runAgent is the agent's life after its settings are read: identity, engine, then the tunnel, forever.
+func runAgent(dir string, cfg Config) {
 	key, err := loadKey(dir)
 	if err != nil {
 		log.Fatal(err)
@@ -933,7 +1086,11 @@ func main() {
 		cfg.ElectricityPerKwh = 0.30
 	}
 	a := &agent{cfg: cfg, key: key, providerID: providerID(key), inflight: map[string]context.CancelFunc{}, reasoning: map[string]bool{}, paused: cfg.Paused, stateChanged: make(chan struct{}, 1)}
+	if a.seal, err = loadSealKey(dir, cfg.Enclave); err != nil {
+		log.Fatal(err)
+	}
 	a.loadJobs()
+	a.loadPlacements()
 	go a.serveLocal()
 	gpu := detectGpu()
 	log.Printf("dynamis-agent %s · %s · %.1f GB for models · provider %s", version, gpu.Name, gpu.VramFreeGb, providerID(key))
@@ -942,10 +1099,15 @@ func main() {
 		if engine != "" {
 			a.mu.Lock()
 			a.engine, a.engineTag = engine, tag
+			a.engineVersion = engineVersionOf(engine, tag)
 			a.mu.Unlock()
 			break
 		}
-		log.Printf("no model engine found. Install Ollama (https://ollama.com/download) and run: ollama pull llama3.1:8b. Checking again in 20 s")
+		if cfg.Engine != "" {
+			log.Printf("the engine set with -engine (%s) does not answer; other engines on this computer are not tried. Checking again in 20 s", cfg.Engine)
+		} else {
+			log.Printf("no model engine found. Install Ollama (https://ollama.com/download) and run: ollama pull llama3.1:8b. Checking again in 20 s")
+		}
 		time.Sleep(20 * time.Second)
 	}
 	log.Printf("engine: %s at %s, %d models", a.engineTag, a.engine, len(a.models()))
@@ -977,4 +1139,81 @@ func main() {
 			backoff *= 2
 		}
 	}
+}
+
+// handleSealed serves one sealed request: open it with this agent's seal key, apply the same guard as a clear request,
+// run it whole (no streaming) and seal the answer to the key only the sender holds.
+func (a *agent) handleSealed(ctx context.Context, rid string, raw []byte, send func(frame) error) {
+	clear := func(status int, msg string) {
+		b, _ := json.Marshal(map[string]string{"error": "sealed_refused", "detail": msg})
+		_ = send(frame{"type": "response", "rid": rid, "status": status, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(b)})
+	}
+	aad, body, rkey, err := a.seal.open(raw, a.providerID, time.Now())
+	if err != nil {
+		clear(400, err.Error())
+		return
+	}
+	answer := func(status int, b []byte) {
+		env, err := sealAnswer(rkey, aad, status, b)
+		if err != nil {
+			_ = send(frame{"type": "error", "rid": rid, "error": "could not seal the answer"})
+			return
+		}
+		_ = send(frame{"type": "response", "rid": rid, "status": 200, "headers": map[string]string{"content-type": "application/json"}, "body": base64.StdEncoding.EncodeToString(env)})
+	}
+	path, _ := aad["path"].(string)
+	if path != "/v1/chat/completions" && path != "/v1/embeddings" {
+		clear(404, "sealed requests are for chat or embeddings")
+		return
+	}
+	var req map[string]any
+	if json.Unmarshal(body, &req) != nil {
+		clear(400, "the sealed body is not JSON")
+		return
+	}
+	req["stream"] = false
+	body, _ = json.Marshal(req)
+	checked, reason := a.checkBodyContext(ctx, path, body)
+	if reason != "" {
+		msg, _ := json.Marshal(map[string]string{"error": "refused", "detail": reason})
+		answer(400, msg)
+		return
+	}
+	model, _ := req["model"].(string)
+	body = a.toEngine(checked)
+	if a.wouldLoadContext(ctx, body) {
+		answer(503, []byte(`{"error":"model_not_loaded","detail":"this provider serves only the models its owner has loaded"}`))
+		return
+	}
+	if ok, freeIn := a.admit(rid, model, a.estimate(model, body)); !ok {
+		busy, _ := json.Marshal(map[string]any{"error": "busy", "freeInSec": freeIn})
+		_ = send(frame{"type": "response", "rid": rid, "status": 429, "headers": map[string]string{"content-type": "application/json", "retry-after": fmt.Sprint(int(freeIn))}, "body": base64.StdEncoding.EncodeToString(busy)})
+		return
+	}
+	a.sendLoad()
+	defer func() {
+		a.release(rid)
+		a.sendLoad()
+	}()
+	er, err := http.NewRequestWithContext(ctx, http.MethodPost, a.engine+path, bytes.NewReader(body))
+	if err != nil {
+		_ = send(frame{"type": "error", "rid": rid, "error": "invalid engine URL"})
+		return
+	}
+	er.Header.Set("Content-Type", "application/json")
+	start := time.Now()
+	resp, err := httpc.Do(er)
+	if err != nil {
+		_ = send(frame{"type": "error", "rid": rid, "error": "the local engine did not answer"})
+		return
+	}
+	defer resp.Body.Close()
+	all, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
+	if err != nil || len(all) > maxAnswerBytes {
+		_ = send(frame{"type": "error", "rid": rid, "error": "engine response too large or interrupted"})
+		return
+	}
+	answer(resp.StatusCode, all)
+	tokens := a.account(all, time.Since(start))
+	a.record(Job{At: time.Now(), Model: model, Path: path + " (sealed)", Tokens: tokens, Seconds: time.Since(start).Seconds(), Status: resp.StatusCode})
 }

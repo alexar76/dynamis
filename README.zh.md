@@ -123,6 +123,46 @@ curl -fsS https://dynamis.modelmarket.dev/market/v1/chat/completions \
 
 在 Windows 提供方上，用 `-UpdateOnly -WarmModel qwen2.5:7b` 重新运行安装程序，即可预加载已安装的模型。Ollama 就绪且空闲时，Dynamis 会在本地加载模型，并立即向中继报告更新后的状态。预加载遵循暂停状态、服务时段和 Ollama 的上下文设置。已加载的其他模型优先。可用 `-WarmModel off` 关闭预加载，更新时省略此参数会保留原设置。
 
+### 命令
+
+常规提供方共享您已经在运行的推理引擎。再次运行安装程序会更新代理。
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh     # macOS, Linux: 安装或更新
+~/.dynamis/bin/dynamis-agent -panel                             # 面板
+```
+
+```powershell
+irm https://dynamis.modelmarket.dev/install.ps1 | iex           # Windows: 安装或更新
+& "$env:LOCALAPPDATA\Dynamis\dynamis-agent.exe" -panel           # 面板
+```
+
+### 隔离提供方（来自我们商店的模型）
+
+接受我们模型商店放置的提供方，会在一套独立的隔离安装中运行这些文件：自带的 Ollama 监听 127.0.0.1:11435，第二个代理的面板在 127.0.0.1:7842，因此同一台电脑上的常规代理仍使用 7841。您自己的 Ollama、LM Studio 和代理不会被改动。
+
+```sh
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sh -s -- --isolated        # macOS (无需 sudo)
+DYNAMIS_HOME=$HOME/.dynamis-isolated/agent DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  $HOME/.dynamis-isolated/bin/dynamis-agent -panel                                 # 面板
+
+curl -fsSL https://dynamis.modelmarket.dev/install.sh | sudo sh -s -- --isolated   # Linux
+sudo DYNAMIS_HOME=/var/lib/private/dynamis DYNAMIS_PANEL_ADDR=127.0.0.1:7842 \
+  /opt/dynamis/bin/dynamis-agent -panel                                            # 面板
+```
+
+```powershell
+# Windows, 以管理员身份打开的 PowerShell
+& ([scriptblock]::Create((irm https://dynamis.modelmarket.dev/install.ps1))) -Isolated
+$env:DYNAMIS_HOME="$env:ProgramData\Dynamis\agent"; $env:DYNAMIS_PANEL_ADDR='127.0.0.1:7842'; & "$env:ProgramData\Dynamis\bin\dynamis-agent.exe" -panel
+```
+
+卸载、WSL2 方式、隔离能防什么和不能防什么：见[隔离提供方指南](docs/isolated-provider.zh.md)。Linux 和 Windows 的面板命令尚未在这些系统上运行过；macOS 命令已于 2026-12-13 执行。
+
+## 我们的模型
+
+只有中继运营者在 `/admin` 页面上批准后，模型才会进入中继自己的仓库：先检查 Hugging Face 仓库（不下载任何内容），再批准选定的文件。仓库按 SHA-256 固定每个文件，只为自己的中继服务。默认情况下，模型只部署给本中心生态内的提供者（运营者信任的 GPU），并且需要电脑所有者同意。谁能做什么：[docs/store-and-placements.zh.md](docs/store-and-placements.zh.md)。
+
 ## 运营中继
 
 - 在此目录运行 `docker compose up -d --build`。随附的 Compose 文件把两个端口都绑定到本地回环。在反向代理终止 TLS，并使用 `deploy/nginx/` 中的 Nginx 模板。把 `DYNAMIS_PUBLIC_BASE` 设为规范的 HTTPS 源地址。

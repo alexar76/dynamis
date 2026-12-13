@@ -1,0 +1,30 @@
+{
+ "privateKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+ "provider": "pabababababababababab",
+ "now": 1765500000,
+ "envelope": {
+  "v": "dynamis-seal/1",
+  "suite": "x25519-hkdf-sha256-aes256gcm",
+  "kid": "eedd883da0a94515",
+  "enc": "XXxnD4cCFoCkiLZhJSQKLlQL0887+w+2vBPyfhMB4nk=",
+  "aad": {
+   "path": "/v1/chat/completions",
+   "model": "tiny-q4",
+   "provider": "pabababababababababab",
+   "ts": 1765500000,
+   "rid": "341508ace361ee3f6cc0c4d8"
+  },
+  "ct": "bcuTXoiJx2n+2+OaQtSZhqltndK2Z7PsnsraJZepnn84/1HnFeR5B9bozMBGwwAbeJ1/vQSRPycOqNlesBm56DlLqN9TVBVBBxy5bg3cI6gSQpUehKjJp0eyZCQqUNqYW/FKXP9UxkJAAl5R7Csdz+8="
+ },
+ "body": {
+  "model": "tiny-q4",
+  "messages": [
+   {
+    "role": "user",
+    "content": "привет <b>&</b>"
+   }
+  ],
+  "max_tokens": 8
+ },
+ "responseKey": "pfdr5vIyoenO17pmVuWwcTQ10C27DZ2t+L8Lon9/Wl8="
+}

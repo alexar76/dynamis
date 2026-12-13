@@ -1,1 +1,4 @@
 dist/
+# a local `go build` in this folder writes the agent binary here
+/dynamis-agent
+/dynamis-agent.exe

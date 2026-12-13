@@ -115,7 +115,7 @@ async def robots():
 
 @router.get("/sitemap.xml", include_in_schema=False)
 async def sitemap():
-    links = "".join(f"<url><loc>{xml_escape(public_url() + route)}</loc></url>" for route in ["/", *PAGES])
+    links = "".join(f"<url><loc>{xml_escape(public_url() + route)}</loc></url>" for route in ["/", *PAGES, "/earnings"])
     return Response('<?xml version="1.0" encoding="UTF-8"?>'
                     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + links + "</urlset>",
                     media_type="application/xml")

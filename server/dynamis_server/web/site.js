@@ -36,6 +36,12 @@ function apply(){
   }
 }
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function price(p){const c=(p.buyerTariffs||[]).find(x=>x.capability==="gpu.chat@v1"&&x.unit==="per_m_out");
+  return c&&+c.price>0?"$"+esc((+c.price).toFixed(3))+" "+esc(t("per_m"))+" ("+esc(t("fee_incl"))+")":"—"}
+function checkText(p){const c=p.checks||{};const ru=L==="ru";
+  const word={verified:ru?"проверен":"verified",probation:ru?"испытательный срок":"probation",failing:ru?"не проходит":"failing"}[c.status]||"—";
+  const n=c.passes!=null?` · ${(+c.passes)|0}/${((+c.passes)|0)+((+c.fails)|0)}`:"";
+  return `<a href="/v1/checks?provider=${encodeURIComponent(p.id)}">${esc(word+(p.approved&&c.status!=="failing"?(ru?" · допущен":" · approved"):"")+n)}</a>`}
 let last=[];
 function render(ps){
   last=ps;const box=document.getElementById("providers");
@@ -51,6 +57,8 @@ function render(ps){
     <div>${esc(t("bw"))}</div><div>${esc(g.bandwidthGbs||"—")} GB/s</div>
     <div>${esc(t("engine"))}</div><div>${esc((p.models||[])[0]?.engine||"—")}${p.os?" · "+esc(p.os):""}</div>
     <div>${esc(t("speed"))}</div><div>${p.measuredTokPerSec?(+p.measuredTokPerSec).toFixed(1)+" tok/s":"—"}</div>
+    <div>${esc(t("price"))}</div><div>${price(p)}</div>
+    <div>${esc(L==="ru"?"Проверки":"Checks")}</div><div>${checkText(p)}</div>
     <div>${esc(t("seen"))}</div><div>${(+p.seenSecondsAgo||0).toFixed(0)} ${esc(t("ago"))}</div></div>
     <div class="models">${(p.models||[]).map(m=>`<span class="m ${m.loaded?"on":""}" title="${esc(m.kind||"")}">${esc(m.id)}</span>`).join("")}</div></article>`}).join("");
 
@@ -70,3 +78,6 @@ fetch("/v1/terms",{cache:"no-store",signal:AbortSignal.timeout(6000)})
     paidChat=terms?.payments==="modelmarket_credits";
     apply();
   }).catch(()=>{});
+fetch("/v1/market/totals",{signal:AbortSignal.timeout(6000)}).then(r=>r.ok?r.json():null).then(m=>{
+  if(m) document.getElementById("market-totals").textContent=`${m.paid_calls} paid calls · $${m.buyers_paid_usd} paid · $${m.providers_credited_usd} to providers`;
+}).catch(()=>{});

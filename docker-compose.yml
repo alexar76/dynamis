@@ -17,6 +17,12 @@ services:
       DYNAMIS_TRUST_READER_TOKEN: ${DYNAMIS_TRUST_READER_TOKEN:-}
       DYNAMIS_TRUSTED_INFERENCE_TOKEN: ${DYNAMIS_TRUSTED_INFERENCE_TOKEN:-}
       DYNAMIS_MODELMARKET_SIGNER_PUBKEY: ${DYNAMIS_MODELMARKET_SIGNER_PUBKEY:-}
+      # The hub's ML-DSA-65 key: once set, billing requests must carry BOTH halves of its hybrid signature.
+      DYNAMIS_MODELMARKET_SIGNER_PQ_PUBKEY: ${DYNAMIS_MODELMARKET_SIGNER_PQ_PUBKEY:-}
+      # "probation": any provider may connect; buyers reach it after 3 passed spot checks (checks.py).
+      DYNAMIS_ENROLLMENT: ${DYNAMIS_ENROLLMENT:-}
+      DYNAMIS_CHECKS_FILE: /app/operator/checks.json
+      DYNAMIS_RELAY_KEY_FILE: /app/operator/relay-signing-key.json   # the relay's hybrid key: back it up
       DYNAMIS_HESTIA_TOKEN_FILE: ${DYNAMIS_HESTIA_TOKEN_FILE:-}
       DYNAMIS_HESTIA_PROVIDER_IDS: ${DYNAMIS_HESTIA_PROVIDER_IDS:-}
       DYNAMIS_TRUST_FILE: /app/operator/trusted-providers.json
@@ -24,11 +30,47 @@ services:
       DYNAMIS_PROVIDER_IDS_FILE: /app/config/provider-ids
       DYNAMIS_SESSION_API_KEY: ${DYNAMIS_SESSION_API_KEY:-}
       DYNAMIS_SESSION_MAX_MINUTES: ${DYNAMIS_SESSION_MAX_MINUTES:-30}
+      # Our models on providers' GPUs (private.py) and the key broker for confidential providers (attest.py).
+      DYNAMIS_STORE_URL: http://store:8742
+      DYNAMIS_STORE_PUBLIC_KEY: ${DYNAMIS_STORE_PUBLIC_KEY:-}      # GET /store/v1/key once the store has started
+      DYNAMIS_STORE_ADMIN_TOKEN_FILE: /app/operator/store-admin-token
+      DYNAMIS_PLACEMENT_TOKEN_FILE: /app/operator/placement-token
+      DYNAMIS_KBS_KEY_FILE: /app/operator/kbs.key
+      DYNAMIS_ATTEST_POLICY_FILE: /app/config/attest-policy.json  # absent = no published image = nobody confidential
     volumes:
       # Agent builds and SHA256SUMS (clients/agent/build.sh), served at /download/.
       - ./downloads:/app/downloads:ro
       - ./config:/app/config:ro  # public IDs, one per line; update without restarting providers
       - ./operator:/app/operator
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 512m
+
+  # Our model store: models pulled from Hugging Face, pinned by SHA-256, signed manifests (store.py). Same image.
+  store:
+    build: ./server
+    image: dynamis-server:local
+    restart: unless-stopped
+    command: ["uvicorn", "dynamis_server.store:app", "--host", "0.0.0.0", "--port", "8742", "--no-proxy-headers",
+              "--limit-concurrency", "64"]
+    ports:
+      - "127.0.0.1:8742:8742"
+    environment:
+      DYNAMIS_STORE_DIR: /data
+      DYNAMIS_STORE_PUBLIC_BASE: ${DYNAMIS_PUBLIC_BASE:-https://dynamis.modelmarket.dev}/store
+      DYNAMIS_STORE_QUOTA_GB: ${DYNAMIS_STORE_QUOTA_GB:-20}
+      DYNAMIS_STORE_MIN_FREE_GB: ${DYNAMIS_STORE_MIN_FREE_GB:-8}
+      DYNAMIS_STORE_ADMIN_TOKEN_FILE: /run/store/store-admin-token
+      DYNAMIS_HF_TOKEN_FILE: /run/store/hf-token                    # optional: gated models
+      DYNAMIS_KBS_PUBLIC_KEY: ${DYNAMIS_KBS_PUBLIC_KEY:-}            # GET /v1/privacy: encrypted models' keys
+    volumes:
+      - ./store-data:/data                   # blobs, manifests and the store's signing key: back it up
+      - ./store-secrets:/run/store:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8742/store/healthz',timeout=4).status==200 else 1)"]
+      interval: 30s
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
