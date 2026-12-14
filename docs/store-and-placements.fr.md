@@ -134,6 +134,11 @@ La vérification ne charge pas le modèle dans un moteur. Un chargement d’essa
   `<think>` forme sa propre famille, `qwen3`. Le modèle de l’agent ouvre la réponse par un bloc `<think>` vide, la
   manière de Qwen lui-même de couper le raisonnement : sans lui, Qwen3.5-9B a passé 200 jetons à raisonner avant une
   réponse d’un mot. Les agents plus anciens refusent cette famille.
+- **Un modèle de chat placé reste chargé** (agent 0.2.11 ou plus récent). Avec Ollama, l’agent charge le modèle de
+  chat placé le plus récent quand aucun n’est chargé et, en attendant des acheteurs, le redemande une fois par minute,
+  pour qu’Ollama relance son propre minuteur keep-alive au lieu de le décharger. Qwen3.5-9B à froid a mis 50 s à se
+  charger sur un M4, plus que n’attendent certains clients. Fournisseur en pause ou hors de ses heures, l’agent cesse de
+  le demander et Ollama libère la mémoire comme avant. Le `-warm-model` du propriétaire a la priorité.
 - **Modèles d’embeddings** (agent 0.2.9 ou plus récent). Le dépôt signe le type sous lequel le modèle a été approuvé.
   Un modèle d’embeddings ne converse pas : il n’a pas de modèle de conversation et son manifeste ne peut pas en nommer un.
   Avant de l’annoncer, l’agent demande au moteur un embedding au lieu d’un jeton et l’annonce comme modèle d’embeddings.

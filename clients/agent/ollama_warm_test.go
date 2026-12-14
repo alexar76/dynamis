@@ -75,3 +75,67 @@ func TestOllamaWarmsAfterRecoveryWithoutDisplacingModels(t *testing.T) {
 		t.Fatalf("wanted two empty preloads, got %d", got)
 	}
 }
+
+func TestAPlacedChatModelStaysLoadedWhileServingAndIsLetGoWhenPaused(t *testing.T) {
+	var loaded atomic.Bool
+	var generates atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ps":
+			if loaded.Load() {
+				fmt.Fprint(w, `{"models":[{"name":"qwen3.5-9b:latest","model":"qwen3.5-9b:latest"}]}`)
+			} else {
+				fmt.Fprint(w, `{"models":[]}`)
+			}
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"qwen3.5-9b:latest"},{"name":"nomic-embed-text-v1.5:latest"}]}`)
+		case "/api/generate":
+			generates.Add(1)
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			if payload["model"] != "qwen3.5-9b:latest" || len(payload) != 2 {
+				t.Errorf("only the placed chat model is loaded, with Ollama's own keep-alive: %v", payload)
+			}
+			loaded.Store(true)
+			fmt.Fprint(w, `{"done":true,"done_reason":"load"}`)
+		default:
+			t.Errorf("unexpected Ollama endpoint: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	now := time.Now()
+	a := &agent{engine: server.URL, engineTag: "ollama", cfg: Config{Schedule: defaultSchedule()}, placed: map[string]placed{
+		"qwen2.5-0.5b-instruct": {Model: "qwen2.5-0.5b-instruct", EngineModel: "qwen2.5-0.5b-instruct:latest", Engine: "ollama", At: now.Add(-time.Hour)},
+		"qwen3.5-9b":            {Model: "qwen3.5-9b", EngineModel: "qwen3.5-9b:latest", Engine: "ollama", Kind: "chat", At: now},
+		"nomic-embed-text-v1.5": {Model: "nomic-embed-text-v1.5", EngineModel: "nomic-embed-text-v1.5:latest", Engine: "ollama", Kind: "embed", At: now.Add(time.Hour)},
+	}}
+	if model, placedModel := a.warmTarget(); model != "qwen3.5-9b:latest" || !placedModel {
+		t.Fatalf("the newest placed chat model is kept warm, not an embedding model: %q %t", model, placedModel)
+	}
+	ctx, client := context.Background(), server.Client()
+	if attempted, err := a.refreshOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); attempted || err != nil {
+		t.Fatalf("nothing to refresh before the model is loaded: %t %v", attempted, err)
+	}
+	if attempted, err := a.warmOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); !attempted || err != nil {
+		t.Fatalf("an idle provider loads its placed model: %t %v", attempted, err)
+	}
+	if attempted, err := a.refreshOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); !attempted || err != nil {
+		t.Fatalf("a loaded placed model is asked for again so Ollama keeps it: %t %v", attempted, err)
+	}
+	a.jobs_ = map[string]job{"buyer": {started: now}}
+	if attempted, _ := a.refreshOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); attempted {
+		t.Fatal("a buyer's own request keeps the model; no refresh while one runs")
+	}
+	a.jobs_ = nil
+	a.paused = true
+	if attempted, _ := a.refreshOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); attempted {
+		t.Fatal("a paused provider stops refreshing, so Ollama frees the memory as before")
+	}
+	if got := generates.Load(); got != 2 {
+		t.Fatalf("wanted one load and one refresh, got %d", got)
+	}
+	a.cfg.OllamaWarmModel = "qwen2.5:7b"
+	if model, placedModel := a.warmTarget(); model != "qwen2.5:7b" || placedModel {
+		t.Fatalf("the owner's -warm-model wins: %q %t", model, placedModel)
+	}
+}

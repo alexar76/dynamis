@@ -132,6 +132,11 @@ La comprobación no carga el modelo en un motor. Está prevista una carga de pru
   propia familia, `qwen3`. La plantilla del agente abre la respuesta con un bloque `<think>` vacío, la forma del propio
   Qwen de desactivar el razonamiento: sin él, Qwen3.5-9B gastó 200 tokens razonando antes de responder con una palabra.
   Los agentes anteriores rechazan esta familia.
+- **Un modelo de chat colocado sigue cargado** (agente 0.2.11 o posterior). Con Ollama, el agente carga el modelo de
+  chat colocado más reciente cuando no hay ninguno cargado y, mientras espera compradores, lo vuelve a pedir una vez por
+  minuto, para que Ollama reinicie su propio temporizador keep-alive en lugar de descargarlo. Qwen3.5-9B en frío tardó
+  50 s en cargarse en un M4, más de lo que esperan algunos clientes. Con el proveedor en pausa o fuera de su horario, el
+  agente deja de pedirlo y Ollama libera la memoria como antes. El `-warm-model` del propietario tiene prioridad.
 - **Modelos de embeddings** (agente 0.2.9 o posterior). El almacén firma el tipo con el que se aprobó el modelo. Un
   modelo de embeddings no conversa, así que no lleva plantilla de chat y su manifiesto no puede nombrar una. Antes de
   anunciarlo, el agente pide al motor un embedding en lugar de un token y lo anuncia como modelo de embeddings.

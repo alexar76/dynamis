@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.2.10"
+const version = "0.2.11"
 
 const maxConcurrent = 16
 
@@ -1123,8 +1123,8 @@ func runAgent(dir string, cfg Config) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
 	go func() { <-sig; log.Print("stopped"); os.Exit(0) }()
-	if a.engineTag == "ollama" && validWarmModel(cfg.OllamaWarmModel) {
-		go a.keepOllamaWarm(context.Background(), cfg.OllamaWarmModel)
+	if a.engineTag == "ollama" {
+		go a.keepOllamaWarm(context.Background()) // the owner's -warm-model, else the newest placed chat model
 	}
 	backoff := 2 * time.Second
 	for {

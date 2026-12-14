@@ -124,6 +124,11 @@ The check does not load the model in an engine. A sandboxed test load is planned
 - **Qwen3 and Qwen3.5** (agent 0.2.10 and later). A ChatML template that can reason in a `<think>` block is its own
   family, `qwen3`. The agent's template opens the answer with an empty `<think>` block, Qwen's own way to turn reasoning
   off: without it Qwen3.5-9B spent 200 tokens reasoning before a one-word answer. Older agents refuse the family.
+- **A placed chat model stays loaded** (agent 0.2.11 and later). With Ollama the agent loads the newest placed chat
+  model whenever nothing is loaded, and while it waits for buyers it asks for that model again once a minute, so Ollama
+  restarts its own keep-alive timer instead of unloading it. A cold Qwen3.5-9B took 50 s to load on an M4, longer than
+  some callers wait. While the provider is paused or outside its hours the agent stops asking, and Ollama frees the
+  memory as before. An owner's `-warm-model` takes precedence.
 - **Embedding models** (agent 0.2.9 and later). The store signs the kind it was approved as. An embedding model never
   chats, so it carries no chat template; its manifest may not name one. Before announcing it, the agent asks the engine
   for one embedding instead of one token, and announces the model as an embedding model.

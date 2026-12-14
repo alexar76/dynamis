@@ -89,8 +89,56 @@ func (a *agent) warmOllamaIfIdle(ctx context.Context, client *http.Client, model
 	return true, fmt.Errorf("%q is not installed", model)
 }
 
+// warmTarget is the Ollama model the agent keeps loaded: the owner's -warm-model, else the newest placed chat model.
+// A placed model is there to be sold, and a cold one loads slower than some callers wait: Qwen3.5-9B took 50 s on an
+// M4, and HESTIA's check gives up after 12 s, which also cancels Ollama's load.
+func (a *agent) warmTarget() (model string, placedModel bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if validWarmModel(a.cfg.OllamaWarmModel) {
+		return a.cfg.OllamaWarmModel, false
+	}
+	var best placed
+	for _, p := range a.placed {
+		if p.Kind == "embed" || p.Engine != "ollama" || !validWarmModel(p.EngineModel) {
+			continue
+		}
+		if best.EngineModel == "" || p.At.After(best.At) {
+			best = p
+		}
+	}
+	return best.EngineModel, best.EngineModel != ""
+}
+
+func sameOllamaModel(name, model string) bool {
+	tag := model
+	if !strings.Contains(tag, ":") {
+		tag += ":latest"
+	}
+	return name != "" && (name == model || name == tag)
+}
+
+// refreshOllamaIfIdle asks again for a model that is already loaded while the agent is idle, so Ollama restarts its
+// keep-alive timer (its own configured length) instead of unloading the model between buyers. While the provider is
+// paused or outside its hours nothing is refreshed, and Ollama unloads the model as before.
+func (a *agent) refreshOllamaIfIdle(ctx context.Context, client *http.Client, model string) (attempted bool, err error) {
+	if !a.canWarmOllama() {
+		return false, nil
+	}
+	running, err := a.ollamaRunning(ctx, client)
+	if err != nil {
+		return false, nil
+	}
+	for _, r := range running {
+		if sameOllamaModel(r.Name, model) || sameOllamaModel(r.Model, model) {
+			return true, a.preloadOllama(ctx, model)
+		}
+	}
+	return false, nil
+}
+
 func (a *agent) preloadOllama(ctx context.Context, model string) error {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute) // a 9B from disk took 50 s on an M4
 	defer cancel()
 	// An empty prompt loads weights. Ollama applies its configured context and keep-alive.
 	body, _ := json.Marshal(map[string]any{"model": model, "stream": false})
@@ -117,19 +165,31 @@ func (a *agent) preloadOllama(ctx context.Context, model string) error {
 	return nil
 }
 
-func (a *agent) keepOllamaWarm(ctx context.Context, model string) {
+// keepOllamaWarm loads the warm target whenever Ollama has nothing loaded and the agent is idle, and refreshes a
+// loaded placed model once a minute while idle.
+func (a *agent) keepOllamaWarm(ctx context.Context) {
 	client := engineClient(4 * time.Second)
+	var refreshed time.Time
 	for ctx.Err() == nil {
 		next := 5 * time.Second
-		if attempted, err := a.warmOllamaIfIdle(ctx, client, model); attempted {
-			if err != nil {
-				log.Printf("Ollama preload: %v", err)
-				next = 30 * time.Second
-			} else {
-				log.Printf("Ollama preloaded %s", model)
-				select {
-				case a.stateChanged <- struct{}{}:
-				default:
+		model, placedModel := a.warmTarget()
+		if model != "" {
+			if attempted, err := a.warmOllamaIfIdle(ctx, client, model); attempted {
+				refreshed = time.Now()
+				if err != nil {
+					log.Printf("Ollama preload: %v", err)
+					next = 30 * time.Second
+				} else {
+					log.Printf("Ollama preloaded %s", model)
+					select {
+					case a.stateChanged <- struct{}{}:
+					default:
+					}
+				}
+			} else if placedModel && time.Since(refreshed) >= time.Minute {
+				refreshed = time.Now()
+				if _, err := a.refreshOllamaIfIdle(ctx, client, model); err != nil {
+					log.Printf("Ollama keep-alive for %s: %v", model, err)
 				}
 			}
 		}
