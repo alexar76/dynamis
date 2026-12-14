@@ -6,6 +6,7 @@
 //	dynamis-store keygen [-backup DIR]   create the model-signing key in ~/.dynamis-model-signing (once)
 //	dynamis-store sign                   list models awaiting signature, re-check each against Hugging Face, ask, sign
 //	dynamis-store check -document FILE   re-check one store document against Hugging Face; signs nothing
+//	dynamis-store revoke -model ID | -key owner-…  [-reason TEXT]   take an owner signature back (see revoke.go)
 //
 // Before signing, every file of a model is checked against Hugging Face directly from this computer, at the commit the
 // manifest names: what the server says about the files is not trusted. Standard library only.
@@ -36,7 +37,7 @@ import (
 )
 
 const (
-	version          = "0.1.0"
+	version          = "0.2.0"
 	ownerModelPrefix = "dynamis-owner-model/1\n" // the same in the agent (place.go) and the relay (ownerkey.py)
 	keyFile          = "model-signing.key"
 	pubFile          = "model-signing.pub"
@@ -68,6 +69,16 @@ func main() {
 		doc := fs.String("document", "", "a store document (JSON) to re-check against Hugging Face")
 		_ = fs.Parse(os.Args[2:])
 		die(checkFile(*doc))
+	case "revoke":
+		fs := flag.NewFlagSet("revoke", flag.ExitOnError)
+		dir := fs.String("dir", defaultDir(), "folder of the key")
+		server := fs.String("server", "https://dynamis.modelmarket.dev", "the DYNAMIS relay")
+		model := fs.String("model", "", "revoke this store model's current build")
+		digest := fs.String("digest", "", "with -model: revoke this build (sha256:…) instead of the current one")
+		key := fs.String("key", "", "revoke every model signed with this owner key (owner-…)")
+		reason := fs.String("reason", "", "why, shown to the operator and providers (at most 300 characters)")
+		_ = fs.Parse(os.Args[2:])
+		die(revoke(*dir, strings.TrimRight(*server, "/"), *model, *digest, *key, *reason))
 	case "-version", "version":
 		fmt.Println("dynamis-store", version)
 	default:
@@ -76,7 +87,8 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: dynamis-store keygen [-backup DIR] | sign [-server URL] [-all] | check -document FILE")
+	fmt.Fprintln(os.Stderr, "usage: dynamis-store keygen [-backup DIR] | sign [-server URL] [-all] | check -document FILE | "+
+		"revoke (-model ID [-digest sha256:…] | -key owner-…) [-reason TEXT]")
 	os.Exit(2)
 }
 
@@ -248,7 +260,9 @@ func relay(method, server, path, token string, body any, out any) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "dynamis-store/"+version)
 	resp, err := client.Do(req)

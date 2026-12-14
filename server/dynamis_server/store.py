@@ -521,10 +521,14 @@ TEMPLATE_FAMILIES = (("<|im_start|>", "chatml"), ("<|start_header_id|>", "llama3
 
 
 def template_family(template: str | None) -> str | None:
-    # ChatML that can reason in a <think> block (Qwen3, Qwen3.5) gets the agent's qwen3 template, which opens the answer
-    # with an empty block; agents before 0.2.10 do not know this family and refuse such a placement.
+    # ChatML that can reason in a <think> block gets one of the agent's qwen3 templates, which open the answer with an
+    # empty block; agents before 0.2.10 know neither and refuse such a placement.
+    # - "qwen3": tool calls in the XML form (<function=...>, Qwen3.5). From agent 0.2.14 its template offers tools and
+    #   Ollama's qwen3.5 parser reads the calls back. The name stays, so manifests signed before keep working.
+    # - "qwen3-plain": any other thinking ChatML (Qwen3's JSON tool form among them). It gets the 0.2.10-0.2.13
+    #   template, without tools, from agent 0.2.14; earlier agents refuse it as unknown.
     if template and "<|im_start|>" in template and "<think>" in template:
-        return "qwen3"
+        return "qwen3" if "<function=" in template else "qwen3-plain"
     for marker, family in TEMPLATE_FAMILIES:
         if template and marker in template:
             return family

@@ -105,7 +105,9 @@ def test_a_pull_is_pinned_signed_and_served_only_with_a_placement_token(env):
     assert store_mod.template_family("{{ '<|im_start|>' + m.role }}") == "chatml"
     assert store_mod.template_family("<|start_header_id|>user") == "llama3" and store_mod.template_family("x") is None
     # A ChatML template that can reason (Qwen3, Qwen3.5) is its own family; Qwen2.5's has no <think> and stays chatml.
-    assert store_mod.template_family("<|im_start|>assistant\n{%- if enable_thinking %}<think>\n{%- endif %}") == "qwen3"
+    assert store_mod.template_family("<|im_start|>assistant\n{%- if enable_thinking %}<think>\n{%- endif %}") == "qwen3-plain"
+    # Qwen3.5 calls tools in XML: the family the 9B was signed with, which agent 0.2.14 gives tools.
+    assert store_mod.template_family("<|im_start|>{{- '<tool_call>\\n<function=' }}<think>") == "qwen3"
     assert store_mod.template_family("<think>") is None
     assert m["source"]["revision"] == COMMIT  # the approval pins the inspected commit
     url = "/store/v1/models/test-q4/files/model-q4.gguf"

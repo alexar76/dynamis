@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import attest, governance, licence, ownerkey, seal
+from . import attest, governance, licence, ownerkey, revocation, seal
 from .operator import inference_policy
 from .store import MODEL_ID, verify_document
 
@@ -133,16 +133,75 @@ MAX_PLACEMENTS = 256
 PLACEMENT_STATUS = {"sent", "downloading", "verifying", "loading", "ready", "failed", "removed"}
 
 
+PLACEMENTS_FILE = "placements.json"
+
+
+def save_placements() -> None:
+    """Placement records survive a relay restart (before 2026-12-14 a roll lost them: the agents went on serving, but
+    /admin no longer listed the placements and could not withdraw them). Written when a status changes, not on every
+    progress report."""
+    try:
+        governance._write(PLACEMENTS_FILE, [public_placement(r) for r in placements.values()])
+    except OSError:
+        pass
+
+
+def load_placements() -> None:
+    for r in governance._read(PLACEMENTS_FILE, []) or []:
+        if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("createdAt"), int):
+            for k in ("bytesPerSec", "etaSec"):
+                r.pop(k, None)
+            placements.setdefault(r["id"], r)
+
+
 def on_placement(p: Any, msg: dict[str, Any]) -> None:
     rec = placements.get(str(msg.get("placement")))
     if not rec or rec["provider"] != p.id or msg.get("status") not in PLACEMENT_STATUS:
         return
+    changed = rec["status"] != msg["status"]
     rec["status"] = msg["status"]
     rec["updatedAt"] = int(time.time())
     for k in ("progress", "error", "servedAs"):
         v = msg.get(k)
         if isinstance(v, (int, float, str)) and len(str(v)) <= 300:
             rec[k] = v
+    _download_rate(rec, msg, time.monotonic())
+    if changed:
+        save_placements()
+
+
+RATE_WINDOW_S = 60.0
+
+
+def _download_rate(rec: dict[str, Any], msg: dict[str, Any], now: float) -> None:
+    """Speed and time left of a download, from the byte counts the agent reports every 2 s (every agent since 0.2.1).
+    The speed is measured over about the last minute, so a stall shows within a minute and an old fast start does not
+    hide it. Kept out of the record's JSON: the samples live in a private key."""
+    done = msg.get("progress")
+    if rec["status"] != "downloading" or isinstance(done, bool) or not isinstance(done, (int, float)):
+        if rec["status"] != "downloading":
+            for k in ("bytesPerSec", "etaSec", "_samples"):
+                rec.pop(k, None)
+        return
+    samples = rec.setdefault("_samples", [])
+    if samples and done < samples[-1][1]:
+        samples.clear()  # the agent started over (a new attempt): measure afresh
+    samples.append((now, float(done)))
+    while len(samples) > 2 and now - samples[1][0] >= RATE_WINDOW_S:
+        samples.pop(0)
+    t0, d0 = samples[0]
+    if now - t0 >= 4 and len(samples) >= 2:
+        rate = (done - d0) / (now - t0)
+        rec["bytesPerSec"] = round(rate)
+        size = rec.get("size")
+        if isinstance(size, int) and size > 0 and rate > 0:
+            rec["etaSec"] = max(0, round((size - done) / rate))
+        else:
+            rec.pop("etaSec", None)
+
+
+def public_placement(rec: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in rec.items() if not k.startswith("_")}
 
 
 def placement_scope() -> str:
@@ -201,6 +260,7 @@ class PlaceRequest(BaseModel):
 
 def router(online: Callable[[], list[Any]], get: Callable[[str], Any], public_base: Callable[[Request], str]) -> APIRouter:
     r = APIRouter()
+    load_placements()
 
     def operator(request: Request) -> None:
         # The placement token (scripts) or the operator's admin password (the /admin page), from an allowed address.
@@ -241,7 +301,7 @@ def router(online: Callable[[], list[Any]], get: Callable[[str], Any], public_ba
                 governance.audit(request, "policy.migrate", model=m["id"], decision=known[m["id"]]["decision"])
             m["policy"] = known[m["id"]]
         return {"store": health, "models": listing["models"], "candidates": cands["candidates"],
-                "placements": sorted(placements.values(), key=lambda v: -v["createdAt"]),
+                "placements": [public_placement(v) for v in sorted(placements.values(), key=lambda v: -v["createdAt"])],
                 "providers": provider_rows(), "scope": placement_scope()}
 
     @r.get("/v1/operator/governance")
@@ -447,9 +507,13 @@ def router(online: Callable[[], list[Any]], get: Callable[[str], Any], public_ba
             manifest = verify_document(doc, seal.b64d(store_key, 32))
         except ValueError as e:
             raise HTTPException(502, f"store manifest refused: {e}") from None
-        if not ownerkey.signed_by_owner(doc):
+        owner_kid = ownerkey.signed_by_owner(doc)
+        if not owner_kid:
             raise HTTPException(409, "this model is awaiting the owner's signature (dynamis-store sign on the owner's "
                                      "computer); approved and checked models are placed only once signed")
+        reason = revocation.why(manifest.get("contentDigest"), owner_kid)
+        if reason:
+            raise HTTPException(409, f"the owner revoked the signature on this model: {reason}")
         need_confidential = req.privacy == "confidential" or bool(manifest.get("encrypted"))
         if manifest["format"] != "gguf":
             raise HTTPException(400, "placement serves GGUF models (Ollama, LM Studio, llama.cpp); this one is "
@@ -493,16 +557,63 @@ def router(online: Callable[[], list[Any]], get: Callable[[str], Any], public_ba
                            **({"publisher": publisher} if isinstance(publisher, dict) else {}),
                            "license": manifest["license"].get("id"), "privacy": attest.CONFIDENTIAL if need_confidential
                            else tier(chosen), "isolation": (chosen.state.get("placements") or {}).get("isolation"),
-                           "isolationVerified": False, "status": "sent", "createdAt": int(time.time())}
+                           "isolationVerified": False, "status": "sent", "size": int(manifest["size"]), "ownerKeyId": owner_kid,
+                           "createdAt": int(time.time())}
         await chosen.ws.send_json({"type": "place", "placement": pid, "document": doc, "token": tok["token"],
                                    "storeBase": os.environ.get("DYNAMIS_STORE_PUBLIC_BASE", public_base(request) + "/store")})
         governance.audit(request, "placement.create", placement=pid, model=req.model, provider=chosen.id)
-        return placements[pid]
+        save_placements()
+        return public_placement(placements[pid])
+
+    @r.get("/v1/owner/revocations")
+    async def owner_revocations() -> dict[str, Any]:
+        """The owner's signed revocation list (public: agents and anyone can check it against the pinned keys)."""
+        return {"document": revocation.current(), "ownerKeys": ownerkey.pinned()}
+
+    @r.post("/v1/operator/revocations")
+    async def post_revocations(body: dict[str, Any], request: Request) -> dict[str, Any]:
+        operator(request)
+        try:
+            payload = revocation.accept(body)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        digests, keys = revocation.revoked()
+        removed = []
+        for rec in placements.values():
+            if rec["status"] in ("removed", "failed"):
+                continue
+            # A placement made before the relay recorded its owner key (2026-12-14) was signed by one of the pinned
+            # keys: when any key is revoked, such a placement is taken down too.
+            kid = rec.get("ownerKeyId")
+            if rec.get("contentDigest") in digests or (keys and (kid is None or kid in keys)):
+                p = get(rec["provider"])
+                if p is not None:
+                    try:
+                        await p.ws.send_json({"type": "unplace", "placement": rec["id"], "model": rec["model"]})
+                    except Exception:  # noqa: BLE001 - a dropped tunnel; the agent's own list covers it on reconnect
+                        pass
+                rec["status"], rec["updatedAt"] = "removed", int(time.time())
+                rec["error"] = "the owner revoked its signature"
+                rec.pop("_samples", None)
+                removed.append(rec["id"])
+        sent = 0
+        for p in online():
+            try:
+                await p.ws.send_json({"type": "revocations", "document": body})
+                sent += 1
+            except Exception:  # noqa: BLE001
+                pass
+        if removed:
+            save_placements()
+        governance.audit(request, "owner.revocations", serial=payload["serial"], entries=len(payload["entries"]),
+                         removed=len(removed))
+        return {"serial": payload["serial"], "entries": len(payload["entries"]), "removedPlacements": removed,
+                "sentToProviders": sent}
 
     @r.get("/v1/placements")
     async def list_placements(request: Request) -> dict[str, Any]:
         operator(request)
-        return {"placements": sorted(placements.values(), key=lambda x: -x["createdAt"])}
+        return {"placements": [public_placement(x) for x in sorted(placements.values(), key=lambda x: -x["createdAt"])]}
 
     @r.delete("/v1/placements/{pid}")
     async def unplace(pid: str, request: Request) -> dict[str, Any]:
@@ -515,7 +626,9 @@ def router(online: Callable[[], list[Any]], get: Callable[[str], Any], public_ba
         if p is not None:
             await p.ws.send_json({"type": "unplace", "placement": pid, "model": rec["model"]})
         rec["status"], rec["updatedAt"] = "removed", int(time.time())
-        return rec
+        rec.pop("_samples", None)
+        save_placements()
+        return public_placement(rec)
 
     return r
 

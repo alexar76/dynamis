@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.2.11"
+const version = "0.2.14"
 
 const maxConcurrent = 16
 
@@ -88,6 +88,7 @@ type agent struct {
 	engineTag     string
 	engineVersion string // Ollama's /api/version at start; empty when unknown
 	mu            sync.Mutex
+	revocationsMu sync.Mutex // one writer of revocations.json at a time
 	ws            *wsConn
 	served        int
 	tokens        int
@@ -499,6 +500,8 @@ func (a *agent) connectOnce() error {
 			go a.place(connection, raw)
 		case "unplace":
 			go a.unplace(raw)
+		case "revocations":
+			go a.onRevocations(raw)
 		case "attested":
 			a.onAttested(raw)
 		case "cancel": // the buyer went away or the server gave up waiting
@@ -697,7 +700,37 @@ func (a *agent) checkBodyContext(ctx context.Context, path string, body []byte) 
 			models[m["id"].(string)] = true
 		}
 	}
-	return guardRequest(path, body, models, a.cfg.MaxTokens)
+	out, why := guardRequest(path, body, models, a.cfg.MaxTokens)
+	if why != "" {
+		return out, why
+	}
+	return a.thinkOffFor(path, out)
+}
+
+// thinkOffFor: a placed model whose family turns reasoning off gets reasoning_effort "none" on every chat request,
+// whatever the buyer sent. Its engine parser would otherwise file the whole answer under reasoning and return empty
+// content. A plain completion cannot turn reasoning off in Ollama, so such a model answers on the chat path only.
+func (a *agent) thinkOffFor(path string, body []byte) ([]byte, string) {
+	var req map[string]any
+	if json.Unmarshal(body, &req) != nil {
+		return body, ""
+	}
+	model, _ := req["model"].(string)
+	a.mu.Lock()
+	p, ok := a.placed[model]
+	a.mu.Unlock()
+	if !ok || !chatTemplates[p.ChatTemplate].thinkOff {
+		return body, ""
+	}
+	switch path {
+	case "/v1/completions":
+		return nil, "model " + fmt.Sprintf("%q", model) + " answers on /v1/chat/completions only"
+	case "/v1/chat/completions":
+		req["reasoning_effort"] = "none"
+		b, _ := json.Marshal(req)
+		return b, ""
+	}
+	return body, ""
 }
 
 // Count output tokens from the engine's own usage report (whole answers) to show a measured speed.
@@ -910,6 +943,11 @@ func (a *agent) engineModels() []map[string]any {
 			row["reasoning"] = true // seen answering with hidden thinking: short answers may come back empty
 		}
 		a.mu.Lock()
+		if p, ok := a.placed[id]; ok && chatTemplates[p.ChatTemplate].thinkOff {
+			// The engine reports "thinking" because of the family's parser, but the agent turns reasoning off on
+			// every request to this model, so buyers get plain answers.
+			row["reasoning"] = false
+		}
 		n := len(a.samples[id])
 		prefill, gen := speeds(a.samples[id])
 		a.mu.Unlock()
@@ -1124,7 +1162,8 @@ func runAgent(dir string, cfg Config) {
 	signal.Notify(sig, os.Interrupt)
 	go func() { <-sig; log.Print("stopped"); os.Exit(0) }()
 	if a.engineTag == "ollama" {
-		go a.keepOllamaWarm(context.Background()) // the owner's -warm-model, else the newest placed chat model
+		a.upgradePlacedTemplates(context.Background()) // before the first offer goes out (0.2.14: Qwen3.5 gains tools)
+		go a.keepOllamaWarm(context.Background())      // the owner's -warm-model, else the newest placed chat model
 	}
 	backoff := 2 * time.Second
 	for {

@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
 from dynamis_server import app as server
-from dynamis_server import attest, ownerkey, private, seal
+from dynamis_server import attest, ownerkey, private, revocation, seal
 from dynamis_server import store as store_mod
 from dynamis_server.app import app, tunnel_message
 
@@ -34,7 +34,7 @@ def clean(monkeypatch, tmp_path):
 
 
 class Agent:
-    def __init__(self, client, stack, *, tier="provider-visible", models=(MODEL,), placements=None):
+    def __init__(self, client, stack, *, tier="provider-visible", models=(MODEL,), placements=None, revocations=False):
         self.key = Ed25519PrivateKey.generate()
         self.seal_key = X25519PrivateKey.generate()
         self.pub = base64.b64encode(self.key.public_key().public_bytes_raw()).decode()
@@ -43,6 +43,9 @@ class Agent:
         self.ws.send_json({"publicKey": self.pub, "signature": base64.b64encode(self.key.sign(tunnel_message(challenge, self.pub))).decode()})
         welcome = self.ws.receive_json()
         self.id, self.nonce = welcome["provider"], seal.b64d(welcome["attestNonce"], 32)
+        if revocations:  # the owner's list follows the welcome
+            self.revocations = self.ws.receive_json()
+            assert self.revocations["type"] == "revocations"
         spub = seal.b64e(self.seal_key.public_key().public_bytes_raw())
         kid = seal.key_id(self.seal_key.public_key().public_bytes_raw())
         proof = seal.b64e(self.key.sign(seal.seal_key_proof_message(self.id, kid, spub, tier)))
@@ -312,3 +315,94 @@ def test_the_owner_lists_models_awaiting_signature_and_uploads_a_signature(monke
         assert calls[-1] == ("POST", "/store/v1/models/m-q4/owner-signature", body)
         log = c.get("/v1/operator/audit", headers=admin).json()
         assert any(e["action"] == "store.owner-sign" and e["model"] == "m-q4" for e in log["audit"])
+
+
+def test_a_placement_download_shows_its_size_speed_and_time_left():
+    rec = {"id": "pl-x", "provider": "p1", "status": "sent", "size": 6_000_000}
+    for t, done in ((0.0, 0), (2.0, 200_000), (4.0, 400_000), (6.0, 600_000)):
+        rec["status"] = "downloading"
+        private._download_rate(rec, {"progress": done}, t)
+    assert rec["bytesPerSec"] == 100_000 and rec["etaSec"] == 54
+    shown = private.public_placement(rec)
+    assert "_samples" not in shown and shown["size"] == 6_000_000
+    # A stall shows within the window: the old fast start drops out.
+    for t in range(8, 130, 2):
+        private._download_rate(rec, {"progress": 600_000}, float(t))
+    assert rec["bytesPerSec"] == 0 and "etaSec" not in rec
+    # The agent starts over (a new attempt): measured afresh, never negative.
+    private._download_rate(rec, {"progress": 1000}, 130.0)
+    private._download_rate(rec, {"progress": 501_000}, 135.0)
+    assert rec["bytesPerSec"] == 100_000
+    rec["status"] = "loading"
+    private._download_rate(rec, {}, 140.0)
+    assert not {"bytesPerSec", "etaSec", "_samples"} & set(rec)
+
+
+def test_the_owners_revocation_list_refuses_takes_down_and_only_grows(monkeypatch, tmp_path):
+    st = store_mod.Store(tmp_path / "store")
+    files = [{"path": "tiny-q4.gguf", "size": 400_000_000, "sha256": "ab" * 32, "checked": "hf-lfs-sha256"}]
+    manifest = {"schema": "dynamis-model/1", "id": "tiny-q4", "kind": "chat", "format": "gguf", "files": files,
+                "size": 400_000_000, "contentDigest": store_mod.content_digest(files), "license": {"id": "apache-2.0"},
+                "source": {"type": "huggingface", "repo": "a/b", "commit": "c" * 40}, "encrypted": None}
+    owner, stranger = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    owner_pub = owner.public_key().public_bytes_raw()
+    kid = ownerkey.key_id(owner_pub)
+    monkeypatch.setattr(ownerkey, "KEYS", [seal.b64e(owner_pub)])
+    doc = st.sign(manifest)
+    doc["owner"] = {"keyId": kid, "signature": seal.b64e(owner.sign(ownerkey.PREFIX + seal.b64d(doc["signed"])))}
+    monkeypatch.setattr(private, "_store_call", lambda m, p, b=None, admin=True, timeout=15:
+                        {"token": "dst1.x.y"} if p.endswith("/tokens") else doc)
+    monkeypatch.setenv("DYNAMIS_STORE_PUBLIC_KEY", seal.b64e(st.public_key))
+    monkeypatch.setenv("DYNAMIS_ADMIN_PASSWORD", "admin-password")
+    monkeypatch.setenv("DYNAMIS_PLACEMENT_SCOPE", "open")
+    auth = {"Authorization": "Bearer admin-password"}
+
+    def revocations(serial, entries, key=owner, key_id=kid):
+        signed = json.dumps({"schema": revocation.SCHEMA, "serial": serial, "issuedAt": 1, "entries": entries}).encode()
+        return {"signed": seal.b64e(signed), "keyId": key_id, "signature": seal.b64e(key.sign(revocation.PREFIX + signed))}
+
+    caps = {"accept": True, "engine": "ollama", "diskFreeGb": 30, "isolation": "vm"}
+    with TestClient(app) as c, ExitStack() as stack:
+        assert c.get("/v1/owner/revocations").json()["document"] is None
+        a = Agent(c, stack, models=(), placements=caps)
+        r = c.post("/v1/placements", json={"model": "tiny-q4"}, headers=auth)
+        assert r.status_code == 202 and r.json()["ownerKeyId"] == kid
+        pl = a.ws.receive_json()["placement"]
+        entry = {"contentDigest": manifest["contentDigest"], "model": "tiny-q4", "reason": "a bad build", "at": 2}
+        # Only the owner's key signs a list, and only the operator may hand it in.
+        assert c.post("/v1/operator/revocations", json=revocations(1, [entry])).status_code == 401
+        bad = revocations(1, [entry], key=stranger)
+        assert c.post("/v1/operator/revocations", json=bad, headers=auth).status_code == 400
+        out = c.post("/v1/operator/revocations", json=revocations(1, [entry]), headers=auth).json()
+        assert out == {"serial": 1, "entries": 1, "removedPlacements": [pl], "sentToProviders": 1}
+        assert a.ws.receive_json() == {"type": "unplace", "placement": pl, "model": "tiny-q4"}
+        assert a.ws.receive_json()["type"] == "revocations"
+        listed = c.get("/v1/placements", headers=auth).json()["placements"][0]
+        assert listed["status"] == "removed" and "revoked" in listed["error"]
+        r = c.post("/v1/placements", json={"model": "tiny-q4"}, headers=auth)
+        assert r.status_code == 409 and "a bad build" in r.json()["detail"]
+        # The list only grows: an older serial, or a newer list without the entry, is refused.
+        assert c.post("/v1/operator/revocations", json=revocations(1, [entry]), headers=auth).status_code == 400
+        r = c.post("/v1/operator/revocations", json=revocations(2, []), headers=auth)
+        assert r.status_code == 400 and "cannot be taken back" in r.json()["detail"]
+        # A new agent hears the list at once; the public copy verifies against the pinned keys.
+        b = Agent(c, stack, models=(), placements=caps, revocations=True)
+        assert revocation.verify(b.revocations["document"])["entries"] == [entry]
+        assert revocation.verify(c.get("/v1/owner/revocations").json()["document"])["serial"] == 1
+        # Revoking the key itself takes every placement it signed.
+        r = c.post("/v1/operator/revocations", json=revocations(2, [entry, {"keyId": kid, "reason": "key lost"}]),
+                   headers=auth)
+        assert r.status_code == 200 and r.json()["entries"] == 2
+        assert revocation.revoked() == ({manifest["contentDigest"]}, {kid})
+
+
+def test_placement_records_survive_a_relay_restart():
+    private.placements["pl-a"] = {"id": "pl-a", "model": "m", "provider": "p1", "status": "ready", "createdAt": 5,
+                                  "_samples": [(1.0, 2.0)], "bytesPerSec": 9}
+    private.save_placements()
+    private.placements.clear()
+    private.load_placements()
+    assert private.placements == {"pl-a": {"id": "pl-a", "model": "m", "provider": "p1", "status": "ready", "createdAt": 5}}
+    private.placements["pl-a"]["provider"] = "p2"
+    private.load_placements()  # a loaded record never overwrites the live one
+    assert private.placements["pl-a"]["provider"] == "p2"

@@ -124,14 +124,40 @@ The check does not load the model in an engine. A sandboxed test load is planned
 - **Qwen3 and Qwen3.5** (agent 0.2.10 and later). A ChatML template that can reason in a `<think>` block is its own
   family, `qwen3`. The agent's template opens the answer with an empty `<think>` block, Qwen's own way to turn reasoning
   off: without it Qwen3.5-9B spent 200 tokens reasoning before a one-word answer. Older agents refuse the family.
+- **Tool calls on Qwen3.5** (agent 0.2.14 and later). The `qwen3` template offers tools in the form Qwen3.5's own
+  template uses (`<tool_call><function=…><parameter=…>`), and the model is created with Ollama's built-in `qwen3.5`
+  parser, which reads the calls back as OpenAI `tool_calls`. That parser is Ollama's code; nothing comes from the file.
+  The engine then reports `template_source: parser`, and the agent accepts it only with exactly that parser and no
+  renderer. Every chat request to such a model goes with `reasoning_effort: "none"`. Without it the parser files the
+  answer under reasoning and the content comes back empty. For the same reason the model answers on
+  `/v1/chat/completions` only. Before it announces such a model, the agent offers it one tool and wants the call back.
+  Models placed by 0.2.10–0.2.13 are created again with the new template when 0.2.14 starts, from the weights the
+  engine holds; nothing is downloaded. Before 0.2.14 the template had no tools section, so the engine reported no tool
+  support and agent steps found no offer. A thinking ChatML template without the XML tool form is named `qwen3-plain`
+  by the store and keeps the earlier template, without tools.
 - **A placed chat model stays loaded** (agent 0.2.11 and later). With Ollama the agent loads the newest placed chat
   model whenever nothing is loaded, and while it waits for buyers it asks for that model again once a minute, so Ollama
   restarts its own keep-alive timer instead of unloading it. A cold Qwen3.5-9B took 50 s to load on an M4, longer than
   some callers wait. While the provider is paused or outside its hours the agent stops asking, and Ollama frees the
-  memory as before. An owner's `-warm-model` takes precedence.
+  memory as before. An owner's `-warm-model` takes precedence. From 0.2.12 a placed embedding model in memory no longer
+  keeps the chat model out: on a small GPU an embedding request can push the chat model out, and the agent loads it
+  again.
+- **Placed embedding models stay loaded too** (agent 0.2.14 and later). Once the chat model is in memory, the agent
+  loads each placed embedding model next to it and asks again once a minute while idle. Every cold load on the owner's
+  M4 compiled Metal shaders for 36–68 s. HESTIA's check gives up after 12 s, and Ollama then abandons the load, so an
+  embedding model that had idled out never came back from callers alone. If loading it pushes the chat model out (a
+  GPU that holds only one of the two), the agent stops loading it ahead for an hour.
+- **Downloads over four connections** (agent 0.2.13 and later; 0.2.12 failed on HTTP/2). A file of 64 MB or more comes over four HTTP/1.1
+  connections at once, each fetching its own byte range. A record next to the `.part` file says how far each range
+  got, so a broken connection or a restart resumes every range where it stopped; each range retries on its own. The
+  whole file is hashed at the end against the signed manifest. One stream to a home connection ran far below the line:
+  Qwen3.5-9B came at 0.81 MB/s to a Mac and 0.45 MB/s to a Windows laptop. A `.part` file left by an older agent is
+  kept.
 - **Embedding models** (agent 0.2.9 and later). The store signs the kind it was approved as. An embedding model never
   chats, so it carries no chat template; its manifest may not name one. Before announcing it, the agent asks the engine
-  for one embedding instead of one token, and announces the model as an embedding model.
+  for one embedding instead of one token, and announces the model as an embedding model. Agents before 0.2.12 read
+  only 4 KB of that answer: nomic-embed-text-v1.5 answers 768 numbers, about 15 KB, so they removed the model again.
+  Place embedding models on 0.2.12 or later.
 - **Engine floor.** Placements run only on Ollama 0.17.1 or later: CVE-2026-7482, a heap out-of-bounds read in GGUF
   tensors, is fixed there, and 0.1.46 fixed CVE-2024-39720. There are no placements on LM Studio. Its llama.cpp
   runtime cannot be checked from the agent, and recent llama.cpp GGUF CVEs (CVE-2026-131828, CVE-2026-131830) name no
@@ -175,8 +201,8 @@ release itself is signed with the owner's offline release key. The store's signa
 - read requests on the provider-visible tier as it routes them, as before. Sealed requests stay sealed;
 - place on agents 0.2.3 and older anything its own key signs, because those agents check only the store key. Providers
   should update to 0.2.4;
-- place a model the owner signed once and later removed from the store. There is no revocation list yet, so remove
-  the files from providers with an unplace.
+- withhold the owner's revocation list from agents that never received it. Agents 0.2.12 and later keep every entry
+  they have received, so a server cannot take a revocation back from them.
 
 **What it cannot do with agent 0.2.4:**
 - make a provider run a model, a file or a file list the owner did not sign, because every file's SHA-256 is inside the
@@ -184,6 +210,30 @@ release itself is signed with the owner's offline release key. The store's signa
 - change the template family, the source commit or the licence of a signed model;
 - forge the owner's signature, because the key is not on any server;
 - swap the agent, because releases are signed with the offline release key.
+
+## Taking a signature back (agent 0.2.12)
+
+The owner revokes with the same offline key: `dynamis-store revoke -model ID -reason TEXT` for the model's current
+build, `-model ID -digest sha256:…` for a given build, or `-key owner-…` for every model a key signed (a lost key, for
+example). The command:
+- reads the relay's current list and checks it against the pinned owner keys;
+- adds the entry under a higher serial;
+- asks y/n, signs the whole list on the Mac, and hands it to the relay's admin endpoint.
+
+The signed message is `dynamis-owner-revocation/1\n` followed by the list's exact bytes.
+
+**What happens:**
+- **The relay** (`POST /v1/operator/revocations`) accepts a list only if it verifies, has a higher serial and repeats
+  every earlier entry. A revocation cannot be taken back.
+- It then refuses new placements the list covers, takes down placements already made, and sends the list to every
+  connected agent, and again to each agent that connects.
+- Anyone can read the list at `GET /v1/owner/revocations`, next to the pinned keys.
+- **Agents 0.2.12 and later** check the signature against the owner keys pinned in their build and keep every entry in
+  `revocations.json`. They refuse a placement the list covers, before the download and again before announcing it.
+- They remove placed models the list covers from the engine and the disk. A model placed before 0.2.12 has no
+  recorded key, so a key revocation removes it too.
+- **Older agents** ignore the list. The relay's takedown still unplaces their models, but they would accept the same
+  build again from a server that ignores the list.
 
 ## Privacy tiers
 
@@ -201,3 +251,5 @@ operator settings (`DYNAMIS_ADMIN_PASSWORD`).
 - **Providers:** trust a GPU (this puts it inside the ecosystem) and choose who may use it.
 - **Models:** inspect, approve and watch a download; delete a model from the store.
 - **Placements:** place a model on a GPU of the ecosystem that accepts placements, follow its status, withdraw it.
+  While a model downloads, its row shows a progress bar, what has arrived of the total, the speed over the last minute
+  and the time left, and refreshes every 5 s. A failed placement shows its error.

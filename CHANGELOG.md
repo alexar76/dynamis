@@ -4,6 +4,32 @@ All notable changes to DYNAMIS. The pilot follows `main`; versions below are tho
 
 ## Unreleased
 
+- Agent 0.2.14:
+  - Tool calls on Qwen3.5. The `qwen3` template offers tools in Qwen3.5's own XML form, and the model is created with
+    Ollama's built-in `qwen3.5` parser, so the engine reports tool support and the calls come back as OpenAI
+    `tool_calls`. Chat requests to it go with reasoning off, and plain `/v1/completions` is refused for it (Ollama
+    cannot turn reasoning off there). A placement must call one tool before it is announced. Models placed by
+    0.2.10–0.2.13 get the new template when the agent starts, from the weights the engine already holds.
+  - Placed embedding models stay loaded next to the chat model. A cold load on an M4 took 36–68 s, longer than callers
+    wait.
+- Store: thinking ChatML with Qwen3.5's XML tool form stays family `qwen3`; any other thinking ChatML is `qwen3-plain`.
+- Agent 0.2.13: the four download connections really are HTTP/1.1. In 0.2.12 they offered h2 in TLS (Go 1.27's
+  default transport carries it into a clone), nginx took it, and every placement failed on the HTTP/2 SETTINGS frame.
+  A test now downloads from a TLS store that offers HTTP/2.
+- Agent 0.2.12:
+  - Model files of 64 MB or more download over four HTTP/1.1 connections, one byte range each. Each range resumes after
+    a drop or a restart and retries on its own; the whole file is hashed at the end.
+  - The embedding check reads the whole answer. Before, it read 4 KB of nomic-embed-text-v1.5's 15 KB answer and
+    removed the model again.
+  - A placed embedding model in memory no longer keeps the chat model from being reloaded.
+  - The owner's revocation list: checked against the pinned owner keys, kept for good in `revocations.json`. Covered
+    placements are refused, and covered placed models are removed.
+- Relay:
+  - The owner's revocation list: `POST /v1/operator/revocations` takes a new list only if it grows; `GET
+    /v1/owner/revocations` shows it. The relay refuses and takes down covered placements, and sends the list to agents.
+  - Placements record their size and owner key. The admin page shows download progress, speed and time left.
+- `dynamis-store revoke` (0.2.0) signs revocations with the owner's offline key.
+
 - GitHub Pages landing with a live 3D scene (three.js, vendored): provider GPUs on plinths with fans and slot lamps, the relay, the buyers, requests and answers travelling along the tunnels, soft shadows and bloom; real providers when the relay answers, an illustration badged as such otherwise; a still frame for reduced motion and the SVG without WebGL. Five languages, including the scene's captions.
 - The relay lets any origin read its public, read-only facts (`/healthz`, `/v1/terms`, `/v1/providers`, `/v1/market/status`, the model lists), so the landing can draw the live providers.
 - Repository prepared for publication: Apache-2.0 licence, security policy, contributing guide and code of conduct, CI for the relay, the agent and the desktop panel, GitHub Pages landing, README and guides in English, Russian, Spanish, French and Chinese.

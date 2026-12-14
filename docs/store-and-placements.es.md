@@ -132,14 +132,42 @@ La comprobación no carga el modelo en un motor. Está prevista una carga de pru
   propia familia, `qwen3`. La plantilla del agente abre la respuesta con un bloque `<think>` vacío, la forma del propio
   Qwen de desactivar el razonamiento: sin él, Qwen3.5-9B gastó 200 tokens razonando antes de responder con una palabra.
   Los agentes anteriores rechazan esta familia.
+- **Llamadas a herramientas en Qwen3.5** (agente 0.2.14 o posterior). La plantilla `qwen3` ofrece herramientas en la
+  forma de la plantilla propia de Qwen3.5 (`<tool_call><function=…><parameter=…>`), y el modelo se crea con el
+  analizador integrado `qwen3.5` de Ollama, que devuelve las llamadas como `tool_calls` de OpenAI. Ese analizador es
+  código de Ollama; nada viene del archivo. El motor informa entonces `template_source: parser`, y el agente lo acepta
+  solo con exactamente ese analizador y sin renderizador. Cada petición de chat a ese modelo va con
+  `reasoning_effort: "none"`. Sin ello, el analizador archiva la respuesta como razonamiento y el contenido llega vacío.
+  Por la misma razón el modelo responde solo en `/v1/chat/completions`. Antes de anunciarlo, el agente le ofrece una
+  herramienta y espera la llamada. Los modelos colocados por 0.2.10–0.2.13 se crean de nuevo con la plantilla nueva al
+  arrancar 0.2.14, a partir de los pesos que ya tiene el motor; no se descarga nada. Antes de 0.2.14 la plantilla no
+  tenía sección de herramientas, el motor no declaraba soporte de herramientas y los pasos de los agentes no
+  encontraban oferta. Una plantilla ChatML con razonamiento sin la forma XML de herramientas se llama `qwen3-plain` en
+  el almacén y conserva la plantilla anterior, sin herramientas.
 - **Un modelo de chat colocado sigue cargado** (agente 0.2.11 o posterior). Con Ollama, el agente carga el modelo de
   chat colocado más reciente cuando no hay ninguno cargado y, mientras espera compradores, lo vuelve a pedir una vez por
   minuto, para que Ollama reinicie su propio temporizador keep-alive en lugar de descargarlo. Qwen3.5-9B en frío tardó
   50 s en cargarse en un M4, más de lo que esperan algunos clientes. Con el proveedor en pausa o fuera de su horario, el
-  agente deja de pedirlo y Ollama libera la memoria como antes. El `-warm-model` del propietario tiene prioridad.
+  agente deja de pedirlo y Ollama libera la memoria como antes. El `-warm-model` del propietario tiene prioridad. Desde
+  0.2.12, un modelo de embeddings colocado en memoria ya no impide recuperar el modelo de chat: en una GPU pequeña una
+  petición de embedding puede expulsar el modelo de chat, y el agente lo vuelve a cargar.
+- **Los modelos de embeddings colocados también siguen cargados** (agente 0.2.14 o posterior). Con el modelo de chat en
+  memoria, el agente carga a su lado cada modelo de embeddings colocado y lo vuelve a pedir una vez por minuto mientras
+  espera. Cada carga en frío en el M4 del propietario compilaba sombreadores Metal durante 36–68 s. La comprobación de
+  HESTIA se rinde a los 12 s y Ollama abandona entonces la carga, así que un modelo de embeddings descargado por
+  inactividad no volvía solo. Si cargarlo expulsa al modelo de chat (una GPU que solo admite uno de los dos), el agente
+  deja de cargarlo por adelantado durante una hora.
+- **Descargas por cuatro conexiones** (agente 0.2.13 o posterior; 0.2.12 fallaba con HTTP/2). Un archivo de 64 MB o más llega por cuatro
+  conexiones HTTP/1.1 a la vez, cada una con su propio rango de bytes. Un registro junto al archivo `.part` guarda hasta
+  dónde llegó cada rango, así que tras un corte o un reinicio cada rango sigue donde se detuvo y reintenta por su cuenta.
+  Al final se calcula el SHA-256 del archivo entero y se compara con el manifiesto firmado. Un solo flujo hacia una
+  conexión doméstica iba muy por debajo de la línea: Qwen3.5-9B llegó a 0,81 MB/s a un Mac y a 0,45 MB/s a un portátil
+  con Windows. Se conserva el archivo `.part` que haya dejado un agente anterior.
 - **Modelos de embeddings** (agente 0.2.9 o posterior). El almacén firma el tipo con el que se aprobó el modelo. Un
   modelo de embeddings no conversa, así que no lleva plantilla de chat y su manifiesto no puede nombrar una. Antes de
-  anunciarlo, el agente pide al motor un embedding en lugar de un token y lo anuncia como modelo de embeddings.
+  anunciarlo, el agente pide al motor un embedding en lugar de un token y lo anuncia como modelo de embeddings. Los
+  agentes anteriores a 0.2.12 leían solo 4 KB de esa respuesta. nomic-embed-text-v1.5 responde con 768 números, unos
+  15 KB, así que esos agentes volvían a retirar el modelo. Coloque modelos de embeddings en 0.2.12 o posterior.
 - **Versión mínima del motor.** Las colocaciones solo se ejecutan en Ollama 0.17.1 o posterior: ahí está corregida la
   CVE-2026-7482, una lectura fuera de límites en el heap al analizar tensores GGUF, y la 0.1.46 corrigió la
   CVE-2024-39720. No hay colocaciones en LM Studio. El agente no puede comprobar su runtime de llama.cpp, y las CVE
@@ -188,8 +216,8 @@ no basta.
   selladas;
 - colocar en agentes 0.2.3 y anteriores cualquier cosa firmada con su propia clave, porque esos agentes solo comprueban
   la clave del almacén. Los proveedores deben actualizar a 0.2.4;
-- colocar un modelo que el dueño firmó una vez y después retiró del almacén. Aún no hay lista de revocación, así que
-  esos archivos se retiran de los proveedores con una retirada de colocación.
+- ocultar la lista de revocación del dueño a los agentes que aún no la han recibido. Los agentes 0.2.12 y posteriores
+  guardan cada entrada recibida, así que un servidor no puede deshacer una revocación para ellos.
 
 **Lo que no puede hacer con el agente 0.2.4:**
 - hacer que un proveedor ejecute un modelo, un archivo o una lista de archivos que el dueño no firmó: el SHA-256 de
@@ -197,6 +225,31 @@ no basta.
 - cambiar la familia de plantilla, el commit de origen o la licencia de un modelo firmado;
 - falsificar la firma del dueño: la clave no está en ningún servidor;
 - sustituir el agente: las versiones se firman con la clave de versiones fuera de línea.
+
+## Retirar una firma (agente 0.2.12)
+
+El dueño revoca con la misma clave sin conexión:
+- `dynamis-store revoke -model ID -reason TEXTO` revoca la compilación actual del modelo;
+- `-model ID -digest sha256:…` revoca una compilación concreta;
+- `-key owner-…` revoca todos los modelos que firmó esa clave (por ejemplo, si la clave se perdió).
+
+El comando lee la lista actual del relé y la comprueba con las claves fijadas del dueño. Después añade la entrada con un
+número de serie mayor, pregunta s/n, firma la lista entera en el Mac y la entrega al endpoint de administración del
+relé. El mensaje firmado es `dynamis-owner-revocation/1\n` seguido de los bytes exactos de la lista.
+
+**Qué ocurre después:**
+- **El relé** (`POST /v1/operator/revocations`) acepta una lista solo si la firma es válida, el número de serie es
+  mayor y repite todas las entradas anteriores. Una revocación no se puede deshacer.
+- El relé rechaza las colocaciones nuevas que cubre la lista y retira las ya hechas. Envía la lista a todos los agentes
+  conectados y a cada agente que se conecta.
+- Cualquiera puede leer la lista, junto a las claves fijadas, en `GET /v1/owner/revocations`.
+- **Los agentes 0.2.12 y posteriores** comprueban la firma con las claves del dueño fijadas en su compilación y guardan
+  cada entrada en `revocations.json`. Rechazan una colocación que la lista cubre, antes de la descarga y otra vez antes
+  de anunciarla.
+- Eliminan del motor y del disco los modelos colocados que cubre la lista. Un modelo colocado antes de 0.2.12 no tiene
+  clave registrada, así que una revocación de clave también lo elimina.
+- **Los agentes anteriores** ignoran la lista. La retirada del relé sigue quitando sus modelos, pero aceptarían la misma
+  compilación de nuevo de un servidor que ignore la lista.
 
 ## Niveles de privacidad
 
@@ -214,3 +267,5 @@ ajustes de operador del relé (`DYNAMIS_ADMIN_PASSWORD`).
 - **Proveedores:** confiar en una GPU (así entra en el ecosistema) y elegir quién puede usarla.
 - **Modelos:** inspeccionar, aprobar y seguir una descarga; borrar un modelo del almacén.
 - **Colocaciones:** colocar un modelo en una GPU del ecosistema que acepte colocaciones, seguir su estado y retirarlo.
+  Mientras un modelo se descarga, su fila muestra una barra de progreso, cuánto ha llegado del total, la velocidad del
+  último minuto y el tiempo restante, y se actualiza cada 5 s. Una colocación fallida muestra su error.

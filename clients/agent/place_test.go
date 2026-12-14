@@ -32,6 +32,12 @@ type fakeOllama struct {
 	templateSource string
 	embedCalls     int
 	showCalls      int
+	// ignoreParser: an Ollama without the named built-in parser keeps the model on its Go template.
+	ignoreParser bool
+	// noToolCall: the model answers in prose when offered a tool.
+	noToolCall bool
+	creates    []map[string]any
+	chats      []map[string]any
 }
 
 func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,10 +59,41 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if src == "" {
 			src = "go_template"
 		}
-		json.NewEncoder(w).Encode(map[string]any{"template_source": src})
+		parser, _ := f.created["parser"].(string)
+		if parser != "" && !f.ignoreParser && f.templateSource == "" {
+			src = "parser"
+		}
+		if f.ignoreParser {
+			parser = ""
+		}
+		// As large as a real answer: Ollama sends the licence, template and modelfile too (Qwen's licence alone ~11 KB).
+		json.NewEncoder(w).Encode(map[string]any{"license": strings.Repeat("Apache License 2.0. ", 1000),
+			"template_source": src, "template": f.created["template"], "parser": parser})
 	case r.URL.Path == "/api/create":
-		_ = json.NewDecoder(r.Body).Decode(&f.created)
+		var c map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&c)
+		f.creates = append(f.creates, c)
+		if _, from := c["from"]; from && f.created != nil {
+			// Created from itself: what the request leaves out stays as it was.
+			for k, v := range c {
+				f.created[k] = v
+			}
+			if _, has := c["parser"]; !has {
+				delete(f.created, "parser")
+			}
+		} else {
+			f.created = c
+		}
 		w.Write([]byte(`{"status":"success"}`))
+	case r.URL.Path == "/v1/chat/completions":
+		var c map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&c)
+		f.chats = append(f.chats, c)
+		if c["tools"] != nil && !f.noToolCall {
+			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Lisbon\"}"}}]}}]}`))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"It is sunny."}}]}`))
 	case r.URL.Path == "/api/generate":
 		if f.crash {
 			w.WriteHeader(500)
@@ -71,7 +108,12 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Write([]byte(`{"error":"llama runner process has terminated: exit status 2"}`))
 			return
 		}
-		w.Write([]byte(`{"model":"x","embeddings":[[0.1,0.2,0.3]]}`))
+		// As nomic-embed-text-v1.5 answers: 768 numbers, about 15 KB.
+		vec := make([]string, 768)
+		for i := range vec {
+			vec[i] = "-0.012345678901234567"
+		}
+		w.Write([]byte(`{"model":"x","embeddings":[[` + strings.Join(vec, ",") + `]]}`))
 	case r.URL.Path == "/api/delete":
 		f.deleted = append(f.deleted, "x")
 		w.Write([]byte(`{}`))
@@ -563,27 +605,71 @@ func TestAnEmbeddingModelIsPlacedWithoutATemplateAndAnnouncedAsEmbed(t *testing.
 	}
 }
 
-func TestAQwen3ModelAnswersWithReasoningTurnedOff(t *testing.T) {
+func placeQwen3(t *testing.T, ollama *fakeOllama, family string) *agent {
+	t.Helper()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	weights := bytes.Repeat([]byte("GGUF-qwen3-"), 2000)
 	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "x", time.Time{}, bytes.NewReader(weights))
 	}))
-	defer store.Close()
-	ollama := &fakeOllama{blobs: map[string][]byte{}}
+	t.Cleanup(store.Close)
 	engine := httptest.NewServer(ollama)
-	defer engine.Close()
+	t.Cleanup(engine.Close)
 	base := store.URL + "/store"
 	a := placementAgent(t, base, engine.URL, pub, true)
-	raw, _ := json.Marshal(placeFrame{Placement: "pl-q", Document: signedManifest(t, priv, weights, func(m map[string]any) { m["chatTemplate"] = "qwen3" }),
+	raw, _ := json.Marshal(placeFrame{Placement: "pl-q", Document: signedManifest(t, priv, weights, func(m map[string]any) { m["chatTemplate"] = family }),
 		Token: "dst1.t.k", StoreBase: base})
 	a.place(context.Background(), raw)
+	return a
+}
+
+func TestAQwen3ModelIsPlacedWithToolsItsParserAndReasoningOff(t *testing.T) {
+	ollama := &fakeOllama{blobs: map[string][]byte{}}
+	a := placeQwen3(t, ollama, "qwen3")
 	tmpl, _ := ollama.created["template"].(string)
 	if len(a.placed) != 1 || !strings.HasSuffix(tmpl, "<|im_start|>assistant\n<think>\n\n</think>\n\n") {
 		t.Fatalf("placed %v, template %q", a.placed, tmpl)
 	}
+	if !strings.Contains(tmpl, "{{- if .Tools }}") || !strings.Contains(tmpl, "<function={{ .Function.Name }}>") {
+		t.Fatal("the qwen3 template offers no tools")
+	}
+	if ollama.created["parser"] != "qwen3.5" {
+		t.Fatalf("created with parser %v, want Ollama's qwen3.5", ollama.created["parser"])
+	}
+	if p := a.placed["tiny-q4"]; p.ChatTemplate != "qwen3" {
+		t.Fatalf("the record keeps family %q", p.ChatTemplate)
+	}
+	// One tool call before it is announced, asked with reasoning off.
+	if len(ollama.chats) != 1 || ollama.chats[0]["tools"] == nil || ollama.chats[0]["reasoning_effort"] != "none" {
+		t.Fatalf("tool check requests %v", ollama.chats)
+	}
+}
+
+func TestAQwen3PlainModelKeepsTheTemplateWithoutTools(t *testing.T) {
+	ollama := &fakeOllama{blobs: map[string][]byte{}}
+	a := placeQwen3(t, ollama, "qwen3-plain")
+	tmpl, _ := ollama.created["template"].(string)
+	if len(a.placed) != 1 || tmpl != qwen3PlainTemplate || ollama.created["parser"] != nil || len(ollama.chats) != 0 {
+		t.Fatalf("placed %v, template %q, parser %v, chats %d", a.placed, tmpl, ollama.created["parser"], len(ollama.chats))
+	}
 	// The same ChatML turns otherwise: only the opening of the answer differs.
 	if strings.TrimSuffix(tmpl, "<think>\n\n</think>\n\n") != chatTemplates["chatml"].template {
-		t.Fatal("qwen3 is not ChatML with an empty thinking block")
+		t.Fatal("qwen3-plain is not ChatML with an empty thinking block")
+	}
+}
+
+func TestAQwen3PlacementIsRemovedWhenTheEngineHasNoSuchParser(t *testing.T) {
+	ollama := &fakeOllama{blobs: map[string][]byte{}, ignoreParser: true}
+	a := placeQwen3(t, ollama, "qwen3")
+	if len(a.placed) != 0 || len(ollama.deleted) != 1 {
+		t.Fatalf("placed %v, deleted %v", a.placed, ollama.deleted)
+	}
+}
+
+func TestAQwen3PlacementIsRemovedWhenNoToolCallComesBack(t *testing.T) {
+	ollama := &fakeOllama{blobs: map[string][]byte{}, noToolCall: true}
+	a := placeQwen3(t, ollama, "qwen3")
+	if len(a.placed) != 0 || len(ollama.deleted) != 1 {
+		t.Fatalf("placed %v, deleted %v", a.placed, ollama.deleted)
 	}
 }

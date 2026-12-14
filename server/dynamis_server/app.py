@@ -32,7 +32,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from pydantic import ValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 
-from . import billing, checks, governance, hybrid, private
+from . import billing, checks, governance, hybrid, private, revocation
 from . import seal as sealing
 from .fit import ModelSpec, best_fit, combined
 from .protocol import Load, SessionRequest, State
@@ -556,6 +556,9 @@ async def tunnel(ws: WebSocket) -> None:
     try:
         await ws.send_json({"type": "welcome", "provider": pid, "path": f"/p/{pid}/", "pilot": PILOT,
                             "attestNonce": sealing.b64e(p.attest_nonce)})
+        revoked = revocation.current()
+        if revoked:  # agents from 0.2.12 check it and drop what it covers; older agents ignore the frame
+            await ws.send_json({"type": "revocations", "document": revoked})
         while True:
             msg = await ws.receive_json()
             if not admitted(pid):

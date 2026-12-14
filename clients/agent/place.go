@@ -48,10 +48,11 @@ var builtinOwnerModelKeys = []string{
 // The owner signs ownerModelPrefix followed by the signed bytes (domain separation from every other signature).
 const ownerModelPrefix = "dynamis-owner-model/1\n"
 
-// verifyOwner: the store document carries the owner's signature with a pinned key, over the same signed bytes.
-func verifyOwner(doc map[string]any, keys []string) error {
+// verifyOwner: the store document carries the owner's signature with a pinned key, over the same signed bytes. It
+// returns the id of the key that signed.
+func verifyOwner(doc map[string]any, keys []string) (string, error) {
 	if len(keys) == 0 {
-		return errors.New("this agent build pins no owner model key, so it takes no placements")
+		return "", errors.New("this agent build pins no owner model key, so it takes no placements")
 	}
 	owner, _ := doc["owner"].(map[string]any)
 	sigB64, _ := owner["signature"].(string)
@@ -59,16 +60,16 @@ func verifyOwner(doc map[string]any, keys []string) error {
 	signed, err1 := base64.StdEncoding.DecodeString(signedB64)
 	sig, err2 := base64.StdEncoding.DecodeString(sigB64)
 	if owner == nil || err1 != nil || err2 != nil || len(sig) != ed25519.SignatureSize {
-		return errors.New("the manifest carries no owner signature: the model is awaiting the owner's approval")
+		return "", errors.New("the manifest carries no owner signature: the model is awaiting the owner's approval")
 	}
 	msg := append([]byte(ownerModelPrefix), signed...)
 	for _, k := range keys {
 		pub, err := base64.StdEncoding.DecodeString(k)
 		if err == nil && len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, msg, sig) {
-			return nil
+			return ownerKeyID(pub), nil
 		}
 	}
-	return errors.New("the manifest is not signed by the owner's model key pinned in this agent")
+	return "", errors.New("the manifest is not signed by the owner's model key pinned in this agent")
 }
 
 var (
@@ -110,10 +111,12 @@ type placed struct {
 	EngineModel   string    `json:"engineModel"`
 	Engine        string    `json:"engine"`
 	ContentDigest string    `json:"contentDigest"`
+	OwnerKeyID    string    `json:"ownerKeyId,omitempty"` // the owner key that signed it (from 0.2.12)
 	Dir           string    `json:"dir"`
 	Bytes         int64     `json:"bytes"`
 	Instance      string    `json:"instance,omitempty"`
-	Kind          string    `json:"kind,omitempty"` // "embed" for an embedding model; "" or "chat" for chat
+	Kind          string    `json:"kind,omitempty"`         // "embed" for an embedding model; "" or "chat" for chat
+	ChatTemplate  string    `json:"chatTemplate,omitempty"` // the vetted template family it was created with (from 0.2.14)
 	At            time.Time `json:"at"`
 }
 
@@ -361,8 +364,13 @@ func (a *agent) place(ctx context.Context, raw []byte) {
 		fail(err)
 		return
 	}
-	if err := verifyOwner(f.Document, ownerKeys); err != nil {
+	ownerKey, err := verifyOwner(f.Document, ownerKeys)
+	if err != nil {
 		fail(err)
+		return
+	}
+	if reason := revokedReason(m.ContentDigest, ownerKey); reason != "" {
+		fail(fmt.Errorf("the owner revoked the signature on this model: %s", reason))
 		return
 	}
 	if !a.storeBaseAllowed(f.StoreBase) {
@@ -433,7 +441,7 @@ func (a *agent) place(ctx context.Context, raw []byte) {
 	// Our template must be the one the engine chats with, not the one embedded in the file. An embedding model does not
 	// chat, so it has none.
 	if m.Kind != "embed" {
-		if err := a.templateProblem(ctx, engineModel); err != nil {
+		if err := a.templateProblem(ctx, engineModel, chatTemplates[m.ChatTemplate].parser); err != nil {
 			a.dropFromEngine(engineModel, tag, instance)
 			_ = os.RemoveAll(dir)
 			fail(fmt.Errorf("removed again: %w", err))
@@ -448,9 +456,25 @@ func (a *agent) place(ctx context.Context, raw []byte) {
 		fail(fmt.Errorf("the engine could not run this model, so it was removed again: %w", err))
 		return
 	}
+	// A family that offers tools must call one before it is announced with tool support (from 0.2.14).
+	if t := chatTemplates[m.ChatTemplate]; m.Kind != "embed" && t.parser != "" {
+		if err := a.toolSmokeTest(ctx, engineModel, t.thinkOff); err != nil {
+			a.dropFromEngine(engineModel, tag, instance)
+			_ = os.RemoveAll(dir)
+			fail(fmt.Errorf("the model did not call a tool through the engine, so it was removed again: %w", err))
+			return
+		}
+	}
+	// A revocation may have arrived during the download (a 9B took hours).
+	if reason := revokedReason(m.ContentDigest, ownerKey); reason != "" {
+		a.dropFromEngine(engineModel, tag, instance)
+		_ = os.RemoveAll(dir)
+		fail(fmt.Errorf("the owner revoked the signature on this model: %s", reason))
+		return
+	}
 	a.mu.Lock()
 	a.placed[m.ID] = placed{Placement: f.Placement, Model: m.ID, EngineModel: engineModel, Engine: tag, ContentDigest: m.ContentDigest,
-		Dir: dir, Bytes: m.Size, Instance: instance, Kind: m.Kind, At: time.Now()}
+		OwnerKeyID: ownerKey, Dir: dir, Bytes: m.Size, Instance: instance, Kind: m.Kind, ChatTemplate: m.ChatTemplate, At: time.Now()}
 	a.showCache = nil
 	a.mu.Unlock()
 	a.savePlacements()
@@ -481,86 +505,6 @@ func fileSHA256(p string) (string, error) {
 }
 
 var storeHTTP = &http.Client{Timeout: 0, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-// download fetches one file with resume and checks its hash; a file already in place with the right hash is kept.
-func (a *agent) download(ctx context.Context, f placeFrame, model, file, dst, want string, size int64, done *int64) error {
-	if got, err := fileSHA256(dst); err == nil && got == want {
-		*done += size
-		return nil
-	}
-	part := dst + ".part"
-	h := sha256.New()
-	var have int64
-	if pf, err := os.Open(part); err == nil {
-		have, _ = io.Copy(h, pf)
-		pf.Close()
-	}
-	if have > size {
-		_ = os.Remove(part)
-		h.Reset()
-		have = 0
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(f.StoreBase, "/")+"/v1/models/"+model+"/files/"+(&url.URL{Path: file}).EscapedPath(), nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+f.Token)
-	if have > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
-	}
-	resp, err := storeHTTP.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusOK && have > 0 {
-		h.Reset() // the store sent the whole file
-		have = 0
-		_ = os.Remove(part)
-	} else if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		return fmt.Errorf("%s: the store answered %d", file, resp.StatusCode)
-	}
-	out, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	last := time.Now()
-	buf := make([]byte, 1<<20)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if have += int64(n); have > size {
-				out.Close()
-				return fmt.Errorf("%s: more bytes than the manifest lists", file)
-			}
-			h.Write(buf[:n])
-			if _, err := out.Write(buf[:n]); err != nil {
-				out.Close()
-				return err
-			}
-			*done += int64(n)
-			if time.Since(last) > 2*time.Second {
-				a.report(f.Placement, "downloading", map[string]any{"progress": *done})
-				last = time.Now()
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			out.Close()
-			return fmt.Errorf("%s: download interrupted (it resumes on the next placement): %w", file, rerr)
-		}
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	if have != size || hex.EncodeToString(h.Sum(nil)) != want {
-		_ = os.Remove(part)
-		return fmt.Errorf("%s: SHA-256 does not match the signed manifest; the file was discarded", file)
-	}
-	return os.Rename(part, dst)
-}
 
 func (a *agent) lmstudioDir() string {
 	if a.cfg.LmstudioModelsDir != "" {
@@ -609,6 +553,9 @@ func (a *agent) importModel(ctx context.Context, m *storeManifest, dir string) (
 			// Our vetted template replaces the one embedded in the file: the file's own template is never used.
 			create["template"] = t.template
 			create["parameters"] = map[string]any{"stop": t.stop}
+			if t.parser != "" {
+				create["parser"] = t.parser
+			}
 		}
 		body, _ := json.Marshal(create)
 		resp, err = c.Post(a.engine+"/api/create", "application/json", bytes.NewReader(body))
@@ -730,7 +677,11 @@ func (a *agent) dropFromEngine(engineModel, engine, instance string) {
 // GGUF, and picks the embedded one when it claims more capabilities (seen with Ollama 0.40.22 on 2026-12-13:
 // "template selection ... selected=gguf_chat_template" despite our TEMPLATE). OLLAMA_GO_TEMPLATE=1 on the engine forces
 // ours; the isolated installers set it. /api/show reports the choice as template_source (from Ollama 0.40.7).
-func (a *agent) templateProblem(ctx context.Context, engineModel string) error {
+//
+// From 0.2.14 a family may name one of Ollama's built-in output parsers. Ollama then reports template_source "parser":
+// with a parser and no renderer it still renders the prompt with the model's Go template (ours), turns llama-server's
+// own template off, and reads the answer with that parser (Ollama 0.40.22, server/prompt.go renderPrompt).
+func (a *agent) templateProblem(ctx context.Context, engineModel, parser string) error {
 	if a.engineTag != "ollama" {
 		return nil
 	}
@@ -742,12 +693,20 @@ func (a *agent) templateProblem(ctx context.Context, engineModel string) error {
 	}
 	var show struct {
 		TemplateSource string `json:"template_source"`
+		Parser         string `json:"parser"`
+		Renderer       string `json:"renderer"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&show)
 	resp.Body.Close()
 	switch {
 	case err != nil || resp.StatusCode != http.StatusOK:
 		return fmt.Errorf("the engine did not say which chat template it uses (%d)", resp.StatusCode)
+	case parser != "" && show.TemplateSource == "parser" && show.Parser == parser && show.Renderer == "":
+		return nil
+	case parser != "":
+		return fmt.Errorf("the engine does not read this model's answers with its built-in %s parser (template source %q, "+
+			"parser %q): Ollama %s may be too old for it; the isolated installers bring one that has it", parser,
+			show.TemplateSource, show.Parser, a.engineVersion)
 	case show.TemplateSource == "go_template":
 		return nil
 	case show.TemplateSource == "" && !versionAtLeast(a.engineVersion, [3]int{0, 30, 0}):
@@ -779,10 +738,12 @@ func (a *agent) smokeTest(ctx context.Context, engineModel string, embed bool) e
 	if err != nil {
 		return fmt.Errorf("the engine did not answer the first request: %w", err)
 	}
-	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	// An embedding is large: nomic-embed-text-v1.5 answers 768 numbers, about 15 KB (agents before 0.2.12 read 4 KB of
+	// it, could not parse the cut answer and removed the model again, 2026-12-14).
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("first request %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		return fmt.Errorf("first request %d: %s", resp.StatusCode, strings.TrimSpace(string(msg[:min(len(msg), 2048)])))
 	}
 	if embed {
 		var out struct {
@@ -791,6 +752,62 @@ func (a *agent) smokeTest(ctx context.Context, engineModel string, embed bool) e
 		if json.Unmarshal(msg, &out) != nil || len(out.Embeddings) != 1 || len(out.Embeddings[0]) == 0 {
 			return errors.New("the engine gave no embedding for the first request")
 		}
+	}
+	return nil
+}
+
+// toolSmokeTest offers the just-placed model one tool and expects it to call that tool, read back by the engine as an
+// OpenAI tool call. A model announced with tool support that cannot call tools would fail every agent step it is
+// sent.
+func (a *agent) toolSmokeTest(ctx context.Context, engineModel string, thinkOff bool) error {
+	if a.engineTag != "ollama" {
+		return nil
+	}
+	req := map[string]any{"model": engineModel, "max_tokens": 200, "temperature": 0,
+		"messages": []map[string]any{{"role": "user", "content": "What is the weather in Lisbon? Use the tool."}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{"name": "get_weather",
+			"description": "Current weather for a city", "parameters": map[string]any{"type": "object",
+				"properties": map[string]any{"city": map[string]any{"type": "string"}}, "required": []string{"city"}}}}}}
+	if thinkOff {
+		req["reasoning_effort"] = "none"
+	}
+	body, _ := json.Marshal(req)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	hr, _ := http.NewRequestWithContext(ctx, http.MethodPost, a.engine+"/v1/chat/completions", bytes.NewReader(body))
+	hr.Header.Set("Content-Type", "application/json")
+	resp, err := engineClient(5 * time.Minute).Do(hr)
+	if err != nil {
+		return fmt.Errorf("the engine did not answer the tool request: %w", err)
+	}
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("tool request %d: %s", resp.StatusCode, strings.TrimSpace(string(msg[:min(len(msg), 2048)])))
+	}
+	var out struct {
+		Choices []struct {
+			Message struct {
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if json.Unmarshal(msg, &out) != nil || len(out.Choices) == 0 {
+		return errors.New("the engine's answer to the tool request does not parse")
+	}
+	m := out.Choices[0].Message
+	if len(m.ToolCalls) == 0 || m.ToolCalls[0].Function.Name != "get_weather" {
+		return fmt.Errorf("no get_weather call came back (content %q)", m.Content[:min(len(m.Content), 200)])
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(m.ToolCalls[0].Function.Arguments), &args) != nil {
+		return fmt.Errorf("the tool call's arguments are not a JSON object: %q", m.ToolCalls[0].Function.Arguments)
 	}
 	return nil
 }

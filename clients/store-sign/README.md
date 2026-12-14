@@ -41,3 +41,22 @@ dynamis-store check -document qwen.json
 The signature covers `dynamis-owner-model/1\n` followed by the store document's exact signed bytes (Ed25519). The
 relay re-checks it against the pinned key before it stores it. A new pull of a model is a new manifest, and it waits
 for a new signature.
+
+**Take a signature back** (dynamis-store 0.2.0, agents 0.2.12). Name the current build of a model, a given build, or
+a whole key:
+
+```sh
+dynamis-store revoke -model qwen3.5-9b -reason "wrong file in this build"
+dynamis-store revoke -model qwen3.5-9b -digest sha256:… -reason "…"
+dynamis-store revoke -key owner-774a1abb62d8589e -reason "key lost"
+```
+
+The command:
+- reads the relay's current revocation list and checks it against the owner keys the relay pins;
+- adds the entry under a higher serial and asks y/n;
+- signs the whole list with this key and hands it to the relay.
+
+The signature covers `dynamis-owner-revocation/1\n` followed by the list's exact bytes. The list only grows: the relay
+refuses a list that drops an earlier entry, and agents keep every entry they have received. The relay takes down the
+placements the list covers and sends it to every agent; agents from 0.2.12 also check it themselves. See
+[store-and-placements.md](../../docs/store-and-placements.md#taking-a-signature-back-agent-0212).

@@ -139,3 +139,33 @@ func TestAPlacedChatModelStaysLoadedWhileServingAndIsLetGoWhenPaused(t *testing.
 		t.Fatalf("the owner's -warm-model wins: %q %t", model, placedModel)
 	}
 }
+
+func TestAnEmbeddingModelInMemoryDoesNotKeepThePlacedChatModelOut(t *testing.T) {
+	var running atomic.Value
+	running.Store(`{"models":[{"name":"nomic-embed-text-v1.5:latest","model":"nomic-embed-text-v1.5:latest"}]}`)
+	var generates atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ps":
+			fmt.Fprint(w, running.Load().(string))
+		case "/api/tags":
+			fmt.Fprint(w, `{"models":[{"name":"qwen3.5-9b:latest"},{"name":"nomic-embed-text-v1.5:latest"},{"name":"llama3:8b"}]}`)
+		case "/api/generate":
+			generates.Add(1)
+			fmt.Fprint(w, `{"done":true}`)
+		}
+	}))
+	defer server.Close()
+	a := &agent{engine: server.URL, engineTag: "ollama", cfg: Config{Schedule: defaultSchedule()}, placed: map[string]placed{
+		"qwen3.5-9b":            {Model: "qwen3.5-9b", EngineModel: "qwen3.5-9b:latest", Engine: "ollama", Kind: "chat", At: time.Now()},
+		"nomic-embed-text-v1.5": {Model: "nomic-embed-text-v1.5", EngineModel: "nomic-embed-text-v1.5:latest", Engine: "ollama", Kind: "embed", At: time.Now()},
+	}}
+	ctx, client := context.Background(), server.Client()
+	if attempted, err := a.warmOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); !attempted || err != nil || generates.Load() != 1 {
+		t.Fatalf("only the placed embedding model is loaded: the chat model comes back (%t %v)", attempted, err)
+	}
+	running.Store(`{"models":[{"name":"llama3:8b","model":"llama3:8b"}]}`)
+	if attempted, _ := a.warmOllamaIfIdle(ctx, client, "qwen3.5-9b:latest"); attempted || generates.Load() != 1 {
+		t.Fatal("a model the owner loaded is not pushed out")
+	}
+}

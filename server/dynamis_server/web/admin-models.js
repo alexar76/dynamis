@@ -27,6 +27,9 @@ async function storeApi(url, method = "GET", data, timeout = 15000) {
 
 const gb = (bytes) => bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " ГБ"
   : bytes >= 1e6 ? Math.round(bytes / 1e6) + " МБ" : bytes > 0 ? Math.max(1, Math.round(bytes / 1e3)) + " КБ" : "0 МБ";
+const mbps = (bytesPerSec) => (bytesPerSec / 1e6).toFixed(bytesPerSec >= 1e7 ? 0 : 1) + " МБ/с";
+const left = (seconds) => seconds >= 3600 ? `~${Math.floor(seconds / 3600)} ч ${Math.round(seconds % 3600 / 60)} мин`
+  : seconds >= 60 ? `~${Math.round(seconds / 60)} мин` : "меньше минуты";
 const short = (text, n = 12) => (text || "").slice(0, n);
 const when = (seconds) => new Date(seconds * 1000).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
 const statusText = {
@@ -168,6 +171,18 @@ function renderPlacements() {
     const row = node("div", "", "placement");
     const what = node("div");
     what.append(node("strong", pl.model), node("div", `${names[pl.provider] || pl.provider} · ${when(pl.createdAt)}`, "sub"));
+    if (pl.status === "downloading" && typeof pl.progress === "number") {
+      const bar = node("progress");
+      bar.max = pl.size || 1;
+      bar.value = Math.min(pl.progress, bar.max);
+      bar.setAttribute("aria-label", "Скачано");
+      const parts = [pl.size ? `${gb(pl.progress)} из ${gb(pl.size)}` : gb(pl.progress)];
+      if (typeof pl.bytesPerSec === "number") parts.push(pl.bytesPerSec > 0 ? `${mbps(pl.bytesPerSec)}` : "стоит");
+      if (typeof pl.etaSec === "number") parts.push("осталось " + left(pl.etaSec));
+      what.append(bar, node("div", parts.join(" · "), "sub"));
+    } else if (pl.status === "failed" && pl.error) {
+      what.append(node("div", pl.error, "sub"));
+    }
     const pill = node("span", statusText[pl.status] || pl.status,
       "pill " + (pl.status === "ready" ? "serving" : pl.status === "failed" ? "paused" : "idle"));
     const withdraw = node("button", "Снять", "small-action");
@@ -344,11 +359,18 @@ async function watch(job, box) {
   }
 }
 
+let placementTimer = 0;
+
 async function refreshModels() {
   overview = await storeApi("/v1/operator/store");
   renderScope();
   renderModels();
   renderPlacements();
+  // While a placement is on its way, its progress refreshes by itself.
+  clearTimeout(placementTimer);
+  if (overview.placements.some((p) => ["sent", "downloading", "verifying", "loading"].includes(p.status))) {
+    placementTimer = setTimeout(() => refreshModels().catch(() => {}), 5000);
+  }
 }
 
 inspectForm.addEventListener("submit", async (event) => {
