@@ -243,6 +243,20 @@ def _mac_functions() -> str:
     return sh[start:sh.index("\n}\n", sh.index("mac_load() {")) + 3]
 
 
+def test_every_isolated_engine_waits_30_minutes_for_a_load():
+    # Ollama gives up on a load after OLLAMA_LOAD_TIMEOUT (5 min by default) and leaves its llama-server loading on:
+    # on a busy M4 three 9B loads ran at once, 6 GiB each (2026-12-14).
+    sh = (WEB / "install.sh").read_text()
+    ps1 = (WEB / "install.ps1").read_text()
+    mac = sh[sh.index("mac_install() {"):sh.index("\n}\n", sh.index("mac_install() {"))]
+    engine_plist = mac[mac.index(".engine.plist"):mac.index("</plist>", mac.index(".engine.plist"))]
+    assert "<key>OLLAMA_LOAD_TIMEOUT</key><string>30m</string>" in engine_plist
+    unit = sh[sh.index("ExecStart=$iso_root/ollama/bin/ollama serve"):]
+    assert "Environment=OLLAMA_LOAD_TIMEOUT=30m" in unit[:unit.index("DynamicUser=yes")]
+    svc = ps1[ps1.index("function Invoke-IsolatedServiceInstall"):ps1.index("function Invoke-IsolatedUninstall")]
+    assert "'OLLAMA_LOAD_TIMEOUT=30m'" in svc  # the agent starts ollama.exe with the service's environment
+
+
 def test_a_macos_rerun_waits_for_launchd_to_drop_the_old_job(tmp_path):
     bin_, state = _fake_launchd(tmp_path, linger=3)
     (state / "dev.modelmarket.dynamis.isolated.engine").write_text("loaded")

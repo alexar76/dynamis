@@ -15,6 +15,12 @@ import (
 
 var ollamaModelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]*(?::[a-zA-Z0-9._-]+)?$`)
 
+// preloadDeadline bounds one load the agent asks for. A 9B from disk took 50 s on an M4, but on 2026-12-14, with the
+// Mac at load average 56-78 and no free memory, compiling Metal shaders took more than 5 min. Ollama then abandons the
+// load yet leaves its llama-server compiling, and the agent's next try started another: six piled up. A load the agent
+// waits for to the end is never started twice; 30 min is a bound against an engine that hangs.
+const preloadDeadline = 30 * time.Minute
+
 func validWarmModel(model string) bool {
 	return len(model) <= 128 && ollamaModelName.MatchString(model)
 }
@@ -157,7 +163,7 @@ func (a *agent) refreshOllamaIfIdle(ctx context.Context, client *http.Client, mo
 }
 
 func (a *agent) preloadOllama(ctx context.Context, model string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute) // a 9B from disk took 50 s on an M4
+	ctx, cancel := context.WithTimeout(ctx, preloadDeadline)
 	defer cancel()
 	// An empty prompt loads weights. Ollama applies its configured context and keep-alive.
 	body, _ := json.Marshal(map[string]any{"model": model, "stream": false})
@@ -293,7 +299,7 @@ func (a *agent) warmEmbedModels(ctx context.Context, client *http.Client, chat s
 // preloadEmbed loads an embedding model (or restarts its keep-alive): Ollama answers an empty input once the model is
 // in memory.
 func (a *agent) preloadEmbed(ctx context.Context, model string) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, preloadDeadline)
 	defer cancel()
 	body, _ := json.Marshal(map[string]any{"model": model, "input": []string{}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.engine+"/api/embed", bytes.NewReader(body))

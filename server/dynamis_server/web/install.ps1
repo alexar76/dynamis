@@ -389,7 +389,7 @@ function Invoke-IsolatedServiceInstall {
     Invoke-Sc @('privs', $SvcName, 'SeChangeNotifyPrivilege/SeIncreaseWorkingSetPrivilege/SeCreateGlobalPrivilege')
   }
   $envBlock = @("DYNAMIS_HOME=$SvcRoot\agent", 'DYNAMIS_PANEL_ADDR=127.0.0.1:7842', 'OLLAMA_HOST=127.0.0.1:11435',
-    "OLLAMA_MODELS=$SvcRoot\models", 'OLLAMA_KEEP_ALIVE=30m', 'OLLAMA_GO_TEMPLATE=1', "USERPROFILE=$SvcRoot\home", "HOME=$SvcRoot\home",
+    "OLLAMA_MODELS=$SvcRoot\models", 'OLLAMA_KEEP_ALIVE=30m', 'OLLAMA_GO_TEMPLATE=1', 'OLLAMA_LOAD_TIMEOUT=30m', "USERPROFILE=$SvcRoot\home", "HOME=$SvcRoot\home",
     "TMP=$SvcRoot\tmp", "TEMP=$SvcRoot\tmp", "LOCALAPPDATA=$SvcRoot\home\AppData\Local", "APPDATA=$SvcRoot\home\AppData\Roaming")
   New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$SvcName" -Name 'Environment' -PropertyType MultiString -Value $envBlock -Force | Out-Null
   Get-NetFirewallRule -Name $SvcRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule

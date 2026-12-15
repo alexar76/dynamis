@@ -447,6 +447,7 @@ func (a *agent) place(ctx context.Context, raw []byte) {
 			fail(fmt.Errorf("removed again: %w", err))
 			return
 		}
+		a.applyPlacedContext(ctx, placed{Model: m.ID, EngineModel: engineModel, Engine: tag, Bytes: m.Size, Kind: m.Kind, ChatTemplate: m.ChatTemplate})
 	}
 	// One token (or one embedding) before we announce it: an engine that crashes on this file must crash here, not on
 	// a buyer.

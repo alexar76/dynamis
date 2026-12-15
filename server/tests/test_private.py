@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
 from dynamis_server import app as server
-from dynamis_server import attest, ownerkey, private, revocation, seal
+from dynamis_server import attest, governance, ownerkey, private, revocation, seal
 from dynamis_server import store as store_mod
 from dynamis_server.app import app, tunnel_message
 
@@ -129,6 +129,12 @@ def test_an_attested_enclave_becomes_confidential_and_the_market_seals_to_it(mon
         kbs = c.get("/v1/privacy").json()["keyBroker"]
         cert = attest.verify_certificate(result["certificate"], seal.b64d(kbs["publicKey"]))
         assert cert["provider"] == a.id and c.get("/v1/privacy").json()["providers"][a.id] == "confidential"
+        # Nothing an unauthenticated caller sees names the physical CPU; the operator's audit log does.
+        chip = attest.parse_snp(seal.b64d(ta.evidence(amd, nv, a.nonce, pub, [])["cpu"]["report"]))["chipId"]
+        public = json.dumps([result, c.get(f"/p/{a.id}/").json(), c.get("/v1/privacy").json()])
+        assert "chipId" not in public and chip.hex()[:16] not in public
+        logged = [e for e in governance.audit_tail() if e["action"] == "attested"]
+        assert logged and logged[-1]["provider"] == a.id and logged[-1]["chipId"] == chip.hex()[:16]
         a.ws.send_json({"type": "attest", "evidence": ta.evidence(amd, nv, a.nonce, pub, [])})  # the same nonce again
         refused = a.ws.receive_json()
         assert "error" in refused

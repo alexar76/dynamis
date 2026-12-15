@@ -4,6 +4,20 @@ All notable changes to DYNAMIS. The pilot follows `main`; versions below are tho
 
 ## Unreleased
 
+- Installers (agent 0.2.16, no other agent change): every isolated engine runs with `OLLAMA_LOAD_TIMEOUT=30m`
+  (macOS launchd job, Linux systemd unit, Windows service environment, which the agent passes to `ollama.exe`). Past
+  Ollama's 5-minute default it abandons a load, yet the `llama-server` keeps loading: on a busy M4 three 9B loads ran at
+  once, 6 GiB each. The owner's own Ollama is not changed.
+- Relay: an attestation certificate no longer carries the SEV-SNP chip ID. Certificates are served to anyone
+  (`/p/<id>/`, `/v1/privacy`), and the chip ID names one physical CPU for good (for Turin, 8 bytes are AMD's whole
+  hardware ID). The relay still checks it against the VCEK and keeps it in the operator's audit log. No provider was
+  confidential yet, so none had been exposed. The class was reported in the AAIF security WG (GHSA-fg4x-3qwj-v2w5).
+- Agent 0.2.15:
+  - Placed chat models get a context of 32K tokens where the cache fits: the largest of 32768, 16384 and 8192 that the
+    model was trained for and that fits, with the weights of every placed model, in the GPU's memory. Written at
+    placement and when the agent starts. Ollama's own choice was 4096 on both of the owner's computers (below 23 GiB).
+  - The agent waits up to 30 minutes for a load it asked for (it was 5): a Mac under heavy load gave up mid-compile,
+    and the abandoned loads piled up.
 - Agent 0.2.14:
   - Tool calls on Qwen3.5. The `qwen3` template offers tools in Qwen3.5's own XML form, and the model is created with
     Ollama's built-in `qwen3.5` parser, so the engine reports tool support and the calls come back as OpenAI

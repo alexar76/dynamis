@@ -248,7 +248,7 @@ EOF
     <key>HOME</key><string>$mac_root/home</string><key>TMPDIR</key><string>$mac_root/tmp</string>
     <key>OLLAMA_HOST</key><string>127.0.0.1:11435</string><key>OLLAMA_MODELS</key><string>$mac_root/models</string>
     <key>OLLAMA_KEEP_ALIVE</key><string>30m</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>
-    <key>OLLAMA_GO_TEMPLATE</key><string>1</string>
+    <key>OLLAMA_GO_TEMPLATE</key><string>1</string><key>OLLAMA_LOAD_TIMEOUT</key><string>30m</string>
   </dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>$mac_root/engine.log</string><key>StandardErrorPath</key><string>$mac_root/engine.log</string>
@@ -315,6 +315,8 @@ Environment=HOME=/var/lib/dynamis-engine
 Environment=OLLAMA_KEEP_ALIVE=30m
 # Chat with the agent's vetted template, never the one embedded in a placed GGUF.
 Environment=OLLAMA_GO_TEMPLATE=1
+# A slow load is waited for: past Ollama's 5-minute default it abandons the load and its llama-server keeps loading.
+Environment=OLLAMA_LOAD_TIMEOUT=30m
 DynamicUser=yes
 StateDirectory=dynamis-engine
 $iso_groups

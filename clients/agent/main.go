@@ -35,7 +35,7 @@ import (
 	"time"
 )
 
-const version = "0.2.14"
+const version = "0.2.16"
 
 const maxConcurrent = 16
 
@@ -86,7 +86,8 @@ type agent struct {
 	key           ed25519.PrivateKey
 	engine        string
 	engineTag     string
-	engineVersion string // Ollama's /api/version at start; empty when unknown
+	engineVersion string  // Ollama's /api/version at start; empty when unknown
+	memoryGiB     float64 // memory for models; set by tests, else detectGpu (context_size.go)
 	mu            sync.Mutex
 	revocationsMu sync.Mutex // one writer of revocations.json at a time
 	ws            *wsConn

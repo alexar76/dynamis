@@ -159,6 +159,18 @@ La vérification ne charge pas le modèle dans un moteur. Un chargement d’essa
   HESTIA abandonne après 12 s, et Ollama abandonne alors le chargement : un modèle d’embeddings déchargé après inactivité
   ne revenait jamais de lui-même. Si son chargement évince le modèle de chat (un GPU qui n’en tient qu’un des deux),
   l’agent cesse de le charger à l’avance pendant une heure.
+- **Contexte des modèles de chat placés** (agent 0.2.15 ou plus récent). Quand rien ne le fixe, Ollama choisit le
+  contexte d’un modèle d’après la mémoire totale du GPU : 4096 jetons sous 23 Gio, si bien que le M4 du propriétaire et
+  le portable RTX 4060 servaient Qwen3.5-9B avec 4096, trop peu pour une boucle d’outils. L’agent écrit désormais
+  `num_ctx` dans chaque modèle de chat placé, au placement et à son démarrage : le plus grand de 32768, 16384 et 8192
+  pour lequel le modèle a été entraîné et dont le cache K/V tient dans la mémoire du GPU avec les poids de tous les
+  modèles placés et 0,75 Gio pour le moteur (toute la mémoire d’une carte dédiée ; sur un Mac, les 75 % de la mémoire
+  unifiée que le GPU peut réserver). La taille du cache vient du `model_info` du moteur : Qwen3.5 ne le garde que dans
+  une couche sur quatre, donc 32K coûte 1 Gio et tient sur le portable de 8 Go à côté de nomic. Si rien ne tient, le
+  choix du moteur reste.
+- **Les chargements sont attendus** (agent 0.2.15 ou plus récent). L’agent attend jusqu’à 30 minutes un chargement
+  qu’il a demandé. Avec une limite de 5 minutes, un Mac très chargé abandonnait pendant la compilation des shaders
+  Metal, Ollama laissait tourner le chargement abandonné, et l’essai suivant en lançait un autre.
 - **Téléchargements sur quatre connexions** (agent 0.2.13 ou plus récent ; 0.2.12 échouait sur HTTP/2). Un fichier de 64 Mo ou plus arrive par quatre
   connexions HTTP/1.1 à la fois, chacune avec sa propre plage d’octets. Un fichier d’état à côté du `.part` note où en
   est chaque plage : après une coupure ou un redémarrage, chaque plage reprend là où elle s’était arrêtée et réessaie

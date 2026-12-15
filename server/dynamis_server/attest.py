@@ -316,6 +316,18 @@ def verify_evidence(evidence: dict[str, Any], *, nonce: bytes, policy: dict[str,
     return {"publicKey": seal.b64e(pub), "models": sorted(models), **claims}
 
 
+def public_claims(claims: dict[str, Any]) -> dict[str, Any]:
+    """The claims a certificate carries. A certificate is served to anyone (/p/<id>/, /v1/privacy), so it carries no
+    hardware identity: the SEV-SNP chip ID names one physical CPU for good (for Turin its first 8 bytes are the whole
+    ID AMD's key service uses), and would let anyone follow a provider's machine across keys and names. The relay
+    checks it against the VCEK and keeps it in the operator's audit log only. Reported in the AAIF security WG on
+    2026-12-14 as a class (GHSA-fg4x-3qwj-v2w5: hardware identity sent to unauthenticated clients)."""
+    out = dict(claims)
+    if isinstance(out.get("cpu"), dict):
+        out["cpu"] = {k: v for k, v in out["cpu"].items() if k != "chipId"}
+    return out
+
+
 class KeyBroker:
     """Signs certificates for enclave keys that passed verify_evidence. Its public key is pinned by clients and the store."""
 
@@ -334,8 +346,8 @@ class KeyBroker:
     def issue(self, provider: str, claims: dict[str, Any], ttl: int) -> dict[str, Any]:
         now = int(time.time())
         cert = {"v": "dynamis-attestation-cert/1", "tier": CONFIDENTIAL, "provider": provider,
-                "kid": seal.key_id(seal.b64d(claims["publicKey"])), **claims, "issuedAt": now, "expiresAt": now + ttl,
-                "kbs": self.key_id}
+                "kid": seal.key_id(seal.b64d(claims["publicKey"])), **public_claims(claims), "issuedAt": now,
+                "expiresAt": now + ttl, "kbs": self.key_id}
         signed = seal.canonical(cert)
         return {"certificate": cert, "signed": seal.b64e(signed), "signature": seal.b64e(self.key.sign(signed))}
 

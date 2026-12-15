@@ -159,6 +159,9 @@ def test_an_attested_enclave_gets_a_certificate_and_its_key_opens_sealed_request
     doc = kbs.issue("p" + "1" * 20, claims, 3600)
     cert = attest.verify_certificate(doc, kbs.public_key)
     assert cert["tier"] == "confidential" and cert["kid"] == seal.key_id(pub)
+    # The chip ID is checked, but the certificate (served to anyone) does not carry it.
+    assert claims["cpu"]["chipId"] and "chipId" not in cert["cpu"] and "chipId" not in json.dumps(doc)
+    assert cert["cpu"]["measurement"] == claims["cpu"]["measurement"]
     env, rkey = seal.seal_request(seal.b64d(cert["publicKey"]), {"model": "m", "messages": []}, path="/v1/chat/completions",
                                   provider=cert["provider"])
     assert seal.open_request(sk, env, provider=cert["provider"])[2] == rkey

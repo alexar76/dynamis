@@ -120,6 +120,9 @@ async def on_attest(p: Any, msg: dict[str, Any]) -> dict[str, Any]:
             jwks=attest.nras_jwks if os.environ.get("DYNAMIS_NRAS") == "1" else None,
             nras=attest.nras_attest if os.environ.get("DYNAMIS_NRAS") == "1" else None)
         p.cert = kbs().issue(p.id, claims, ATTEST_TTL)
+        cpu = claims.get("cpu") or {}
+        governance.audit(None, "attested", provider=p.id, chipId=cpu.get("chipId"), product=cpu.get("product"),
+                         measurement=cpu.get("measurement"), kid=p.cert["certificate"]["kid"])  # operator only
         return {"type": "attested", "certificate": p.cert, "nonce": seal.b64e(p.attest_nonce)}
     except (attest.Refused, ValueError, KeyError, TypeError, OSError) as e:
         p.cert = None

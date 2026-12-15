@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +39,8 @@ type fakeOllama struct {
 	noToolCall bool
 	creates    []map[string]any
 	chats      []map[string]any
+	// modelInfo is what /api/show reports as model_info (the GGUF's architecture fields).
+	modelInfo map[string]any
 }
 
 func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +70,21 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			parser = ""
 		}
 		// As large as a real answer: Ollama sends the licence, template and modelfile too (Qwen's licence alone ~11 KB).
+		// parameters as Ollama prints them: one "name value" line each.
+		params := []string{}
+		if ps, ok := f.created["parameters"].(map[string]any); ok {
+			if stops, ok := ps["stop"].([]any); ok {
+				for _, s := range stops {
+					params = append(params, fmt.Sprintf("stop %q", s))
+				}
+			}
+			if n, ok := ps["num_ctx"].(float64); ok {
+				params = append(params, fmt.Sprintf("num_ctx %d", int(n)))
+			}
+		}
 		json.NewEncoder(w).Encode(map[string]any{"license": strings.Repeat("Apache License 2.0. ", 1000),
-			"template_source": src, "template": f.created["template"], "parser": parser})
+			"template_source": src, "template": f.created["template"], "parser": parser,
+			"parameters": strings.Join(params, "\n"), "model_info": f.modelInfo})
 	case r.URL.Path == "/api/create":
 		var c map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&c)
@@ -617,6 +633,9 @@ func placeQwen3(t *testing.T, ollama *fakeOllama, family string) *agent {
 	t.Cleanup(engine.Close)
 	base := store.URL + "/store"
 	a := placementAgent(t, base, engine.URL, pub, true)
+	if ollama.modelInfo != nil {
+		a.memoryGiB = 8 // the owner's RTX 4060 laptop
+	}
 	raw, _ := json.Marshal(placeFrame{Placement: "pl-q", Document: signedManifest(t, priv, weights, func(m map[string]any) { m["chatTemplate"] = family }),
 		Token: "dst1.t.k", StoreBase: base})
 	a.place(context.Background(), raw)

@@ -157,6 +157,18 @@ La comprobación no carga el modelo en un motor. Está prevista una carga de pru
   HESTIA se rinde a los 12 s y Ollama abandona entonces la carga, así que un modelo de embeddings descargado por
   inactividad no volvía solo. Si cargarlo expulsa al modelo de chat (una GPU que solo admite uno de los dos), el agente
   deja de cargarlo por adelantado durante una hora.
+- **Contexto de los modelos de chat colocados** (agente 0.2.15 o posterior). Si nada lo fija, Ollama elige el contexto
+  de un modelo según la memoria total de la GPU: 4096 tokens por debajo de 23 GiB, así que el M4 del propietario y el
+  portátil con RTX 4060 servían Qwen3.5-9B con 4096, poco para un ciclo con herramientas. El agente escribe ahora
+  `num_ctx` en cada modelo de chat colocado, al colocarlo y al arrancar: el mayor de 32768, 16384 y 8192 para el que el
+  modelo fue entrenado y cuya caché K/V cabe en la memoria de la GPU junto con los pesos de todos los modelos colocados
+  y 0,75 GiB para el motor (en una tarjeta dedicada, toda su memoria; en un Mac, el 75 % de la memoria unificada que la
+  GPU puede reservar). El tamaño de la caché sale de `model_info` del motor: Qwen3.5 la guarda solo en una capa de cada
+  cuatro, así que 32K cuesta 1 GiB y cabe en el portátil de 8 GB junto a nomic. Si no cabe nada, queda la elección del
+  motor.
+- **Las cargas se esperan** (agente 0.2.15 o posterior). El agente espera hasta 30 minutos una carga que pidió. Con un
+  límite de 5 minutos, un Mac muy cargado abandonaba mientras se compilaban los shaders de Metal, Ollama dejaba la carga
+  abandonada en marcha y el siguiente intento iniciaba otra.
 - **Descargas por cuatro conexiones** (agente 0.2.13 o posterior; 0.2.12 fallaba con HTTP/2). Un archivo de 64 MB o más llega por cuatro
   conexiones HTTP/1.1 a la vez, cada una con su propio rango de bytes. Un registro junto al archivo `.part` guarda hasta
   dónde llegó cada rango, así que tras un corte o un reinicio cada rango sigue donde se detuvo y reintenta por su cuenta.

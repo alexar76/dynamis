@@ -13,8 +13,10 @@ import (
 
 // engineTemplate is what Ollama says a model chats with.
 type engineTemplate struct {
-	Template string `json:"template"`
-	Parser   string `json:"parser"`
+	Template   string         `json:"template"`
+	Parser     string         `json:"parser"`
+	Parameters string         `json:"parameters"`
+	ModelInfo  map[string]any `json:"model_info"`
 }
 
 func (a *agent) engineTemplateOf(ctx context.Context, engineModel string) (engineTemplate, error) {
@@ -68,11 +70,15 @@ func familyOfTemplate(recorded, tpl string) string {
 	return ""
 }
 
-// recreateWith creates engineModel again from itself with template t: Ollama reuses the weights it already holds, so
-// nothing is downloaded or copied.
-func (a *agent) recreateWith(ctx context.Context, engineModel string, t chatTemplate) error {
-	create := map[string]any{"model": engineModel, "from": engineModel, "template": t.template,
-		"parameters": map[string]any{"stop": t.stop}, "stream": false}
+// recreateWith creates engineModel again from itself with template t and, when numCtx > 0, that context length: Ollama
+// reuses the weights it already holds, so nothing is downloaded or copied. Every parameter the agent sets goes in each
+// time, so none is lost.
+func (a *agent) recreateWith(ctx context.Context, engineModel string, t chatTemplate, numCtx int) error {
+	params := map[string]any{"stop": t.stop}
+	if numCtx > 0 {
+		params["num_ctx"] = numCtx
+	}
+	create := map[string]any{"model": engineModel, "from": engineModel, "template": t.template, "parameters": params, "stream": false}
 	if t.parser != "" {
 		create["parser"] = t.parser
 	}
@@ -91,10 +97,23 @@ func (a *agent) recreateWith(ctx context.Context, engineModel string, t chatTemp
 	return nil
 }
 
+// placedContextFor chooses the context of placed chat model p from the engine's model_info (see chooseContext).
+func (a *agent) placedContextFor(p placed, info map[string]any) int {
+	a.mu.Lock()
+	others := int64(0)
+	for _, q := range a.placed {
+		if q.Model != p.Model && q.Engine == p.Engine {
+			others += q.Bytes
+		}
+	}
+	a.mu.Unlock()
+	return chooseContext(shapeOf(info), float64(p.Bytes)/(1<<30), float64(others)/(1<<30), a.modelMemoryGiB())
+}
+
 // upgradePlacedTemplates runs once when the agent starts, before it connects: a placed chat model still on a template
 // an earlier agent gave it is created again with its family's current template and parser (0.2.14: Qwen3.5 gains tool
-// calls). Only templates the agent itself put there are replaced. If the engine then would not use the new template,
-// the previous one is put back and the model keeps serving as before.
+// calls), and with the context length chosen for it (0.2.15). Only templates the agent itself put there are replaced.
+// If the engine then would not use the new template, the previous one is put back and the model keeps serving as before.
 func (a *agent) upgradePlacedTemplates(ctx context.Context) {
 	if a.engineTag != "ollama" {
 		return
@@ -120,19 +139,29 @@ func (a *agent) upgradePlacedTemplates(ctx context.Context) {
 			continue
 		}
 		t := chatTemplates[family]
-		if cur.Template != t.template || cur.Parser != t.parser {
-			if err := a.recreateWith(ctx, p.EngineModel, t); err != nil {
-				log.Printf("could not give placed %s the current %s template: %v", p.Model, family, err)
+		curCtx := numCtxParam(cur.Parameters)
+		wantCtx := a.placedContextFor(p, cur.ModelInfo)
+		if wantCtx == 0 {
+			wantCtx = curCtx // nothing fits better: whatever is there stays
+		}
+		if cur.Template != t.template || cur.Parser != t.parser || curCtx != wantCtx {
+			if err := a.recreateWith(ctx, p.EngineModel, t, wantCtx); err != nil {
+				log.Printf("could not give placed %s the current %s template and context %d: %v", p.Model, family, wantCtx, err)
 				continue
 			}
 			if err := a.templateProblem(ctx, p.EngineModel, t.parser); err != nil {
 				log.Printf("placed %s keeps its previous template: %v", p.Model, err)
-				_ = a.recreateWith(ctx, p.EngineModel, chatTemplate{template: cur.Template, stop: t.stop, parser: cur.Parser})
+				_ = a.recreateWith(ctx, p.EngineModel, chatTemplate{template: cur.Template, stop: t.stop, parser: cur.Parser}, curCtx)
 				continue
 			}
-			log.Printf("placed %s now has the current %s template (parser %q)", p.Model, family, t.parser)
+			if cur.Template != t.template || cur.Parser != t.parser {
+				log.Printf("placed %s now has the current %s template (parser %q)", p.Model, family, t.parser)
+			}
+			if curCtx != wantCtx {
+				log.Printf("placed %s now has a context of %d tokens", p.Model, wantCtx)
+			}
 		}
-		if p.ChatTemplate != family || cur.Template != t.template || cur.Parser != t.parser {
+		if p.ChatTemplate != family || cur.Template != t.template || cur.Parser != t.parser || curCtx != wantCtx {
 			a.mu.Lock()
 			if q, ok := a.placed[p.Model]; ok && q.Placement == p.Placement {
 				q.ChatTemplate = family
@@ -148,4 +177,30 @@ func (a *agent) upgradePlacedTemplates(ctx context.Context) {
 		a.mu.Unlock()
 		a.savePlacements()
 	}
+}
+
+// applyPlacedContext writes the chosen context into a chat model just placed, before its first test (0.2.15). If none
+// fits, or the engine refuses, the engine's own choice stays: the placement does not fail for it.
+func (a *agent) applyPlacedContext(ctx context.Context, p placed) {
+	if a.engineTag != "ollama" || p.Kind == "embed" {
+		return
+	}
+	t, ok := chatTemplates[p.ChatTemplate]
+	if !ok {
+		return
+	}
+	cur, err := a.engineTemplateOf(ctx, p.EngineModel)
+	if err != nil {
+		log.Printf("context for placed %s: %v", p.Model, err)
+		return
+	}
+	n := a.placedContextFor(p, cur.ModelInfo)
+	if n == 0 || n == numCtxParam(cur.Parameters) {
+		return
+	}
+	if err := a.recreateWith(ctx, p.EngineModel, t, n); err != nil {
+		log.Printf("placed %s keeps the engine's context: %v", p.Model, err)
+		return
+	}
+	log.Printf("placed %s has a context of %d tokens", p.Model, n)
 }

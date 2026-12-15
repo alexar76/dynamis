@@ -147,6 +147,16 @@ The check does not load the model in an engine. A sandboxed test load is planned
   M4 compiled Metal shaders for 36–68 s. HESTIA's check gives up after 12 s, and Ollama then abandons the load, so an
   embedding model that had idled out never came back from callers alone. If loading it pushes the chat model out (a
   GPU that holds only one of the two), the agent stops loading it ahead for an hour.
+- **Context of placed chat models** (agent 0.2.15 and later). Ollama picks a model's context from the GPU's total
+  memory when nothing sets it: 4096 tokens below 23 GiB, so the owner's M4 and RTX 4060 laptop both served Qwen3.5-9B with
+  4096, too few for a tool loop. The agent now writes `num_ctx` into each placed chat model, at placement and when it
+  starts: the largest of 32768, 16384 and 8192 that the model was trained for and whose K/V cache fits, with the weights
+  of every placed model and 0.75 GiB for the engine, in the GPU's memory (a discrete card's total; on a Mac the 75 % of
+  unified memory the GPU may wire). The cache size comes from the engine's `model_info`: Qwen3.5 keeps it in one layer of
+  four, so 32K costs 1 GiB and fits the 8 GB laptop next to nomic. When nothing fits, the engine's choice stays.
+- **Loads are waited for** (agent 0.2.15 and later). The agent waits up to 30 minutes for a load it asked for. With a
+  5-minute limit, a Mac under heavy load gave up while Metal shaders compiled, Ollama left the abandoned load running,
+  and the next attempt started another.
 - **Downloads over four connections** (agent 0.2.13 and later; 0.2.12 failed on HTTP/2). A file of 64 MB or more comes over four HTTP/1.1
   connections at once, each fetching its own byte range. A record next to the `.part` file says how far each range
   got, so a broken connection or a restart resumes every range where it stopped; each range retries on its own. The
