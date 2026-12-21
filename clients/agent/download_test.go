@@ -21,6 +21,7 @@ import (
 // response after that many bytes, the way a home connection drops; noRanges answers every request with the whole file.
 type rangeStore struct {
 	mu       sync.Mutex
+	inflight sync.WaitGroup
 	data     []byte
 	cutAfter int
 	noRanges bool
@@ -29,6 +30,8 @@ type rangeStore struct {
 }
 
 func (s *rangeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.inflight.Add(1)
+	defer s.inflight.Done()
 	if r.URL.Path != "/store/v1/models/m/files/w.gguf" || r.Header.Get("Authorization") != "Bearer tok" {
 		w.WriteHeader(404)
 		return
@@ -42,6 +45,36 @@ func (s *rangeStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cw := &countingWriter{ResponseWriter: w, store: s, limit: cut}
 	http.ServeContent(cw, r, "w.gguf", time.Time{}, bytes.NewReader(data))
+}
+
+func (s *rangeStore) bytesServed() int64 {
+	return atomic.LoadInt64(&s.served)
+}
+
+func (s *rangeStore) askedRanges() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.ranges))
+	copy(out, s.ranges)
+	return out
+}
+
+func (s *rangeStore) fileBytes() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data
+}
+
+func (s *rangeStore) waitIdle() {
+	s.inflight.Wait()
+}
+
+func (s *rangeStore) resetCounters() {
+	s.waitIdle()
+	s.mu.Lock()
+	s.cutAfter, s.ranges = 0, nil
+	s.mu.Unlock()
+	atomic.StoreInt64(&s.served, 0)
 }
 
 type countingWriter struct {
@@ -87,26 +120,30 @@ func rangeTestSetup(t *testing.T, size int) (*agent, *rangeStore, placeFrame, st
 
 func TestALargeFileComesOverFourConnectionsAndSurvivesDroppedOnes(t *testing.T) {
 	a, st, f, dst, want := rangeTestSetup(t, 1<<20)
+	st.mu.Lock()
 	st.cutAfter = 100_000 // every response breaks after ~100 KB
+	st.mu.Unlock()
 	var done int64
 	if err := a.download(context.Background(), f, "m", "w.gguf", dst, want, int64(len(st.data)), &done); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(dst)
-	if !bytes.Equal(got, st.data) || done != int64(len(st.data)) {
+	wantBytes := st.fileBytes()
+	if !bytes.Equal(got, wantBytes) || done != int64(len(wantBytes)) {
 		t.Fatalf("file or progress wrong: %d bytes, progress %d", len(got), done)
 	}
 	firsts := map[string]bool{}
-	for _, r := range st.ranges {
+	ranges := st.askedRanges()
+	for _, r := range ranges {
 		if strings.HasSuffix(r, "-262143") || strings.HasSuffix(r, "-524287") || strings.HasSuffix(r, "-786431") || strings.HasSuffix(r, "-1048575") {
 			firsts[r[:strings.Index(r, "-")]] = true
 		}
 	}
-	if len(st.ranges) < 8 || !firsts["bytes=0"] || !firsts["bytes=262144"] || !firsts["bytes=524288"] || !firsts["bytes=786432"] {
-		t.Fatalf("expected four ranges asked again after each drop: %v", st.ranges)
+	if len(ranges) < 8 || !firsts["bytes=0"] || !firsts["bytes=262144"] || !firsts["bytes=524288"] || !firsts["bytes=786432"] {
+		t.Fatalf("expected four ranges asked again after each drop: %v", ranges)
 	}
-	if st.served > int64(len(st.data))+4*100_000 {
-		t.Fatalf("resumed ranges fetched bytes again: %d served for %d", st.served, len(st.data))
+	if served := st.bytesServed(); served > int64(len(wantBytes))+4*100_000 {
+		t.Fatalf("resumed ranges fetched bytes again: %d served for %d", served, len(wantBytes))
 	}
 	if _, err := os.Stat(dst + ".part.json"); err == nil {
 		t.Fatal("the range record outlived the finished file")
@@ -116,7 +153,9 @@ func TestALargeFileComesOverFourConnectionsAndSurvivesDroppedOnes(t *testing.T) 
 func TestAnInterruptedRangeDownloadResumesWhereEachRangeStopped(t *testing.T) {
 	a, st, f, dst, want := rangeTestSetup(t, 1<<20)
 	ctx, cancel := context.WithCancel(context.Background())
+	st.mu.Lock()
 	st.cutAfter = 50_000
+	st.mu.Unlock()
 	go func() {
 		for atomic.LoadInt64(&st.served) < 300_000 {
 			time.Sleep(time.Millisecond)
@@ -131,45 +170,47 @@ func TestAnInterruptedRangeDownloadResumesWhereEachRangeStopped(t *testing.T) {
 	if err != nil || !bytes.Contains(raw, []byte(`"done"`)) {
 		t.Fatalf("no range record after the interruption: %v %s", err, raw)
 	}
-	st.mu.Lock()
-	st.cutAfter, st.ranges, st.served = 0, nil, 0
-	st.mu.Unlock()
+	st.resetCounters()
 	done = 0
 	if err := a.download(context.Background(), f, "m", "w.gguf", dst, want, int64(len(st.data)), &done); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(dst)
-	if !bytes.Equal(got, st.data) || done != int64(len(st.data)) {
+	wantBytes := st.fileBytes()
+	if !bytes.Equal(got, wantBytes) || done != int64(len(wantBytes)) {
 		t.Fatalf("resumed file or progress wrong: progress %d", done)
 	}
-	if st.served >= int64(len(st.data)) {
-		t.Fatalf("the second run fetched the whole file again (%d bytes): %v", st.served, st.ranges)
+	if served := st.bytesServed(); served >= int64(len(wantBytes)) {
+		t.Fatalf("the second run fetched the whole file again (%d bytes): %v", served, st.askedRanges())
 	}
 }
 
 func TestAPartFileOfAnOlderAgentIsKeptAndTheRestComesInRanges(t *testing.T) {
 	a, st, f, dst, want := rangeTestSetup(t, 1<<20)
-	if err := os.WriteFile(dst+".part", st.data[:400_000], 0o600); err != nil {
+	wantBytes := st.fileBytes()
+	if err := os.WriteFile(dst+".part", wantBytes[:400_000], 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var done int64
-	if err := a.download(context.Background(), f, "m", "w.gguf", dst, want, int64(len(st.data)), &done); err != nil {
+	if err := a.download(context.Background(), f, "m", "w.gguf", dst, want, int64(len(wantBytes)), &done); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(dst)
-	if !bytes.Equal(got, st.data) || st.served != int64(len(st.data))-400_000 {
-		t.Fatalf("the older .part was not kept: served %d, ranges %v", st.served, st.ranges)
+	if !bytes.Equal(got, wantBytes) || st.bytesServed() != int64(len(wantBytes))-400_000 {
+		t.Fatalf("the older .part was not kept: served %d, ranges %v", st.bytesServed(), st.askedRanges())
 	}
 }
 
 func TestAStoreWithoutRangesGetsOneStreamAndWrongBytesAreDiscarded(t *testing.T) {
 	a, st, f, dst, want := rangeTestSetup(t, 1<<20)
+	st.mu.Lock()
 	st.noRanges = true
+	st.mu.Unlock()
 	var done int64
 	if err := a.download(context.Background(), f, "m", "w.gguf", dst, want, int64(len(st.data)), &done); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(dst); !bytes.Equal(got, st.data) || done != int64(len(st.data)) {
+	if got, _ := os.ReadFile(dst); !bytes.Equal(got, st.fileBytes()) || done != int64(len(st.fileBytes())) {
 		t.Fatalf("one-stream fallback failed: progress %d", done)
 	}
 
@@ -185,7 +226,7 @@ func TestAStoreWithoutRangesGetsOneStreamAndWrongBytesAreDiscarded(t *testing.T)
 			t.Fatalf("%s kept after a failed hash", filepath.Base(p))
 		}
 	}
-	if n := len(st.ranges); n > 4 {
+	if n := len(st.askedRanges()); n > 4 {
 		t.Fatalf("a hash mismatch was retried: %d requests", n)
 	}
 }
