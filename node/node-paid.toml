@@ -13,4 +13,5 @@ description = "Models available now, provider counts and wait times. To run chat
 price_usd = 0
 method = "GET"
 path = "/v1/market/status"
+representative_queries = ["which GPU models are available now", "wait time for an open GPU model", "live LLM provider availability"]
 input_schema = { type = "object", additionalProperties = false }
