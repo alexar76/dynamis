@@ -24,7 +24,7 @@
   const sel = $("lang");
   const english = {};
   document.querySelectorAll("[data-i]").forEach((el) => { english[el.dataset.i] = el.textContent; });
-  let lang = (localStorage.getItem("dynamis-lang") || navigator.language || "en").startsWith("ru") ? "ru" : "en";
+  let lang = (localStorage.getItem("dynamis-lang") || "en").startsWith("ru") ? "ru" : "en";
   let state = {wallet: "", key: ""};
   const say = (text) => { $("status").textContent = text; };
   function apply() {

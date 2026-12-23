@@ -134,7 +134,7 @@ const T = {
 };
 // Storage can be unavailable (private windows, embedded previews): the page must still work without it.
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
-const pick = (new URLSearchParams(location.search).get("lang") || store.get("dynamis.lang") || (navigator.language || "en").slice(0, 2));
+const pick = (new URLSearchParams(location.search).get("lang") || store.get("dynamis.lang") || "en");
 let lang = T[pick] ? pick : "en";
 function apply() {
   document.documentElement.lang = lang;
