@@ -1,10 +1,12 @@
 """Relay: provider tiers, end-to-end sealed requests, attestation over the tunnel, confidential routing, placements."""
+import asyncio
 import base64
 import functools
 import json
 import threading
 import time
 from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -149,6 +151,20 @@ def test_an_attested_enclave_becomes_confidential_and_the_market_seals_to_it(mon
         assert b"ssh key" not in base64.b64decode(req["body"]) and body["messages"][0]["content"] == "ssh key"
         assert out["r"].status_code == 200 and out["r"].headers["x-dynamis-privacy"] == "confidential"
         assert out["r"].json()["choices"][0]["message"]["content"] == "hi"
+
+
+@pytest.mark.parametrize("failure", [OSError("connect to http://10.0.0.5:8742/keys failed"), IndexError("10.0.0.5"),
+                                     AttributeError("10.0.0.5")])
+def test_an_unforeseen_failure_ends_the_old_certificate_and_is_not_quoted_to_the_provider(monkeypatch, failure):
+    """AttributeError and IndexError used to pass by: the agent got no answer and no next nonce, and kept its certificate."""
+    def fails(*_a, **_k):
+        raise failure
+
+    p = SimpleNamespace(id="p" + "1" * 20, attest_nonce=b"n" * 32, state={}, cert={"certificate": {"publicKey": "old"}})
+    monkeypatch.setattr(private.attest, "verify_evidence", fails)
+    answer = asyncio.run(private.on_attest(p, {"evidence": {}}))
+    assert p.cert is None and answer["error"] == "the evidence could not be checked" and "10.0.0.5" not in json.dumps(answer)
+    assert seal.b64d(answer["nonce"]) == p.attest_nonce != b"n" * 32
 
 
 def test_placement_sends_the_signed_manifest_and_a_token_and_tracks_progress(monkeypatch, tmp_path):

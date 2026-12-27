@@ -52,6 +52,7 @@ VCEK_GUID = uuid.UUID("63da758d-e664-4564-adc5-f4b93be8accd")
 OID = "1.3.6.1.4.1.3704.1."
 REPORT_SIZE, SIGNED_SIZE = 0x4A0, 0x2A0
 POLICY_DEBUG = 1 << 19
+MAX_GPUS = 64
 
 
 class Refused(ValueError):
@@ -183,8 +184,11 @@ def _b64url(s: str) -> bytes:
 def jwt_claims(token: str, jwks: dict[str, Any], now: float) -> dict[str, Any]:
     try:
         head_b64, body_b64, sig_b64 = token.split(".")
-        head = json.loads(_b64url(head_b64))
-    except ValueError:
+        head, claims = json.loads(_b64url(head_b64)), json.loads(_b64url(body_b64))  # nothing in them is trusted yet
+        sig = _b64url(sig_b64)
+        if not isinstance(head, dict) or not isinstance(claims, dict) or len(sig) != 96:
+            raise ValueError
+    except (ValueError, AttributeError, TypeError, RecursionError):
         raise Refused("malformed NVIDIA token") from None
     if head.get("alg") != "ES384":
         raise Refused("NVIDIA tokens are ES384")
@@ -193,13 +197,11 @@ def jwt_claims(token: str, jwks: dict[str, Any], now: float) -> dict[str, Any]:
         raise Refused("the NVIDIA token is signed by an unknown key")
     pub = ec.EllipticCurvePublicNumbers(int.from_bytes(_b64url(jwk["x"]), "big"), int.from_bytes(_b64url(jwk["y"]), "big"),
                                         ec.SECP384R1()).public_key()
-    sig = _b64url(sig_b64)
     try:
         pub.verify(encode_dss_signature(int.from_bytes(sig[:48], "big"), int.from_bytes(sig[48:], "big")),
                    f"{head_b64}.{body_b64}".encode(), ec.ECDSA(hashes.SHA384()))
     except (InvalidSignature, ValueError):
         raise Refused("the NVIDIA token signature does not verify") from None
-    claims = json.loads(_b64url(body_b64))
     if claims.get("iss") != NRAS_ISSUER:
         raise Refused("the GPU token was not issued by NVIDIA's attestation service")
     if not (claims.get("nbf", 0) - 60 <= now <= claims.get("exp", 0) + 60):
@@ -214,21 +216,34 @@ def gpu_arch(hwmodel: str) -> str:
 
 def verify_nvidia(tokens: Any, jwks: dict[str, Any], *, expected_nonce: str, policy: dict[str, Any],
                   now: float | None = None) -> dict[str, Any]:
-    """NRAS answers [["JWT", overall], {"GPU-0": token, ...}]."""
+    """NRAS answers [["JWT", overall], {"GPU-0": token, ...}].
+
+    The overall token names every GPU it covers and the SHA-256 of that GPU's token (`submods`), and both kinds carry the
+    nonce (`eat_nonce`). All three are checked. NVIDIA signs tokens for everybody, so without this a provider could put a
+    good GPU token from any other attestation beside an overall token of its own."""
     now = now or time.time()
     try:
         overall_token, per_gpu = tokens[0][1], tokens[1]
-        assert tokens[0][0] == "JWT" and isinstance(per_gpu, dict) and per_gpu
-    except (IndexError, KeyError, TypeError, AssertionError):
-        raise Refused("GPU evidence must be NRAS's token list") from None
+        shaped = tokens[0][0] == "JWT" and isinstance(per_gpu, dict) and 0 < len(per_gpu) <= MAX_GPUS
+    except (IndexError, KeyError, TypeError):
+        shaped = False
+    if not shaped:
+        raise Refused("GPU evidence must be NRAS's token list")
     overall = jwt_claims(overall_token, jwks, now)
     if overall.get("x-nvidia-overall-att-result") is not True:
         raise Refused("NVIDIA's overall attestation result is not true")
     if overall.get("eat_nonce") != expected_nonce:
         raise Refused("the GPU attestation is not bound to this nonce, key and model list")
+    listed = overall.get("submods")
+    if not isinstance(listed, dict) or set(listed) != set(per_gpu):
+        raise Refused("NVIDIA's overall result covers other GPUs than the evidence shows")
     gpus = []
     for name, token in sorted(per_gpu.items()):
         c = jwt_claims(token, jwks, now)
+        if listed[name] != ["DIGEST", ["SHA-256", hashlib.sha256(token.encode()).hexdigest()]]:
+            raise Refused(f"{name}: this token is not the one NVIDIA's overall result covers")
+        if c.get("eat_nonce") != expected_nonce:
+            raise Refused(f"{name}: the token is not bound to this nonce, key and model list")
         need = {"measres": "success", "x-nvidia-gpu-arch-check": True, "x-nvidia-gpu-attestation-report-nonce-match": True,
                 "x-nvidia-gpu-attestation-report-signature-verified": True, "secboot": True, "dbgstat": "disabled"}
         bad = [k for k, v in need.items() if c.get(k) != v]
@@ -284,6 +299,8 @@ def verify_evidence(evidence: dict[str, Any], *, nonce: bytes, policy: dict[str,
     if not isinstance(models, list) or len(models) > 64 or not all(isinstance(m, str) and len(m) < 100 for m in models):
         raise Refused("models must be a short list of content digests")
     cpu, gpu = evidence.get("cpu") or {}, evidence.get("gpu")
+    if not isinstance(cpu, dict) or not isinstance(gpu, (dict, type(None))):
+        raise Refused("malformed evidence: cpu and gpu must be objects")
     if cpu.get("type") == "tdx":
         raise Refused("Intel TDX quotes are not verified by DYNAMIS yet")
     if cpu.get("type") != "sev-snp":

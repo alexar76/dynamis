@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import time
@@ -34,6 +35,7 @@ from .operator import inference_policy
 from .store import MODEL_ID, verify_document
 
 STORE_URL = os.environ.get("DYNAMIS_STORE_URL", "http://store:8742").rstrip("/")
+log = logging.getLogger("dynamis.private")
 ATTEST_TTL = int(os.environ.get("DYNAMIS_ATTEST_TTL", "21600"))
 SEALED_PATHS = {"/v1/chat/completions", "/v1/embeddings"}
 PRIVACY_NOTE = {
@@ -124,9 +126,14 @@ async def on_attest(p: Any, msg: dict[str, Any]) -> dict[str, Any]:
         governance.audit(None, "attested", provider=p.id, chipId=cpu.get("chipId"), product=cpu.get("product"),
                          measurement=cpu.get("measurement"), kid=p.cert["certificate"]["kid"])  # operator only
         return {"type": "attested", "certificate": p.cert, "nonce": seal.b64e(p.attest_nonce)}
-    except (attest.Refused, ValueError, KeyError, TypeError, OSError) as e:
+    except Exception as e:  # any failure, foreseen or not, ends the old certificate: this provider is provider-visible
         p.cert = None
-        return {"type": "attested", "error": str(e)[:300], "tier": attest.PROVIDER_VISIBLE, "nonce": seal.b64e(p.attest_nonce)}
+        if isinstance(e, ValueError):  # Refused, or a value in the provider's own evidence
+            reason = str(e)[:300]
+        else:  # library and network errors can name internal addresses and paths; they stay in our log
+            log.warning("attestation of %s could not be checked: %s: %s", p.id, type(e).__name__, e)
+            reason = "the evidence could not be checked"
+        return {"type": "attested", "error": reason, "tier": attest.PROVIDER_VISIBLE, "nonce": seal.b64e(p.attest_nonce)}
 
 
 # ── placements ───────────────────────────────────────────────────────────────

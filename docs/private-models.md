@@ -97,8 +97,9 @@ How a provider becomes `confidential`:
    - that debug is off, the VMPL is 0, and the TCB is at least the minimum;
    - that the launch measurement is one we published in `config/attest-policy.json`;
    - the binding to the nonce, the key and the models;
-   - NVIDIA's signed token (attestation service): overall result true, our nonce, measurements `success`, secure boot
-     on, debug off, a Hopper or Blackwell GPU.
+   - NVIDIA's signed tokens (attestation service). The overall token: result true, our nonce, and the list of the GPUs
+     it covers with the SHA-256 of each GPU's own token. Every GPU token: the one that list names, our nonce again,
+     measurements `success`, secure boot on, debug off, a Hopper or Blackwell GPU.
 4. Only after all of that does the broker sign a certificate for that seal key. Certificates last 6 hours and each
    nonce works once.
 

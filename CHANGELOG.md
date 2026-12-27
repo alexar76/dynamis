@@ -4,6 +4,28 @@ All notable changes to DYNAMIS. The pilot follows `main`; versions below are tho
 
 ## Unreleased
 
+- Relay, attestation: every GPU token must be the one NVIDIA's overall result covers (its SHA-256 is listed there under
+  `submods`) and must carry our nonce itself. Only the overall token's nonce was compared, so a good GPU token from
+  somebody else's attestation passed beside it. Malformed evidence is always refused: some of it raised an error that
+  left the agent without an answer and the old certificate in place. Library and network errors are no longer quoted to
+  the provider. No provider could be confidential yet (no image is published), so nothing had been certified this way.
+  Found while checking our code against the Veraison advisories (GHSA-86rg-3pxr-6h8c is the same class).
+- Relay, paid chat: the quote goes to the cheapest provider that can start now; equal prices go to the one that
+  finishes first. The order was finish time alone, and every part of it is the provider's own report: one that
+  declared the top speed and a tariff of 50 USD per million output tokens was first for every paid request, and a
+  buyer who sent no `X-Max-Charge-Usd` learned the price from the receipt. A tariff above
+  `DYNAMIS_MAX_TARIFF_USD_PER_M_OUT` (20 by default) is never quoted.
+- Relay: a buyer who stops reading ends only their own request. A full frame queue for one request closed the
+  provider's whole tunnel, which failed every other request in flight on it, paid ones included. That request now
+  ends with an error, the agent is told to stop it, and the tunnel stays. An oversized frame still closes the tunnel.
+- Relay: `/v1/match` no longer answers 500 for everyone when one provider announces a shared model with no size, or a
+  card with bandwidth 0 (the schema's default). Such a model is not matched, such a card is not estimated.
+- Relay: a store model that serves this hub only ("internal", or "blocked") is not served on the provider's own door
+  `/p/<id>/…` to outside callers, is left out of that door's model list, and a provider that holds one takes sealed
+  requests from the operator alone (the relay cannot read which model a sealed request asks for). The decision was
+  enforced only where the market picks the provider.
+- Store: deleting a model while another is being pulled no longer removes the pull's finished blobs and the file it
+  is writing. The clean-up of unused blobs is skipped while a pull runs and never touches a temporary file.
 - Installers (agent 0.2.16, no other agent change): every isolated engine runs with `OLLAMA_LOAD_TIMEOUT=30m`
   (macOS launchd job, Linux systemd unit, Windows service environment, which the agent passes to `ollama.exe`). Past
   Ollama's 5-minute default it abandons a load, yet the `llama-server` keeps loading: on a busy M4 three 9B loads ran at

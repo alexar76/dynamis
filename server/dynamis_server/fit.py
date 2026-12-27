@@ -49,6 +49,8 @@ def fit(m: ModelSpec, free_gb: float, bandwidth_gbs: float, quant: str = "Q4_K_M
     w = m.weights_gb(quant)
     kv = m.kv_gb(context)
     need = w + kv + RUNTIME_OVERHEAD_GB
+    if not w > 0 or not bandwidth_gbs > 0:
+        return Fit("none", quant, need, 0.0, 0.0)  # no size or no measured card: nothing to estimate, never a division by zero
     if need <= free_gb:
         return Fit("full", quant, need, 1.0, bandwidth_gbs / w * EFFICIENCY)
     share = max(0.0, min(1.0, (free_gb - kv - RUNTIME_OVERHEAD_GB) / w))

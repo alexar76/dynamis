@@ -120,10 +120,12 @@ def make_nvidia():
                 "x-nvidia-gpu-attestation-report-signature-verified": True, "secboot": True, "dbgstat": "disabled",
                 "hwmodel": "GH100 A01 GSP BROM", "x-nvidia-gpu-driver-version": "570.86.15"}
 
-    def tokens(nonce, **gpu):
-        return [["JWT", token({"x-nvidia-overall-att-result": True, "eat_nonce": nonce})], {"GPU-0": token({**good_gpu, **gpu})}]
+    def tokens(nonce, **gpu):  # the shape of NVIDIA's published example: see test_nvidias_own_example_binds_...
+        one = token({"eat_nonce": nonce, **good_gpu, **gpu})
+        listed = {"GPU-0": ["DIGEST", ["SHA-256", hashlib.sha256(one.encode()).hexdigest()]]}
+        return [["JWT", token({"x-nvidia-overall-att-result": True, "eat_nonce": nonce, "submods": listed})], {"GPU-0": one}]
 
-    return {"jwks": jwks, "tokens": tokens}
+    return {"jwks": jwks, "tokens": tokens, "token": token}
 
 
 @pytest.fixture(scope="module")
@@ -196,6 +198,73 @@ def test_every_missing_or_wrong_proof_is_refused(fake_amd, nvidia):
     gpu_bad = dict(ev, gpu=dict(ev["gpu"], tokens=nvidia["tokens"]("00" * 32)))
     with pytest.raises(attest.Refused, match="nonce"):
         attest.verify_evidence(gpu_bad, **kw)
+
+
+def test_every_gpu_token_is_the_one_the_overall_result_covers(fake_amd, nvidia):
+    """NVIDIA signs a token for whoever asks. A good GPU token from another attestation (its own nonce, its own overall
+    result) used to pass beside our overall token: only its flags were read. Same class as Veraison GHSA-86rg-3pxr-6h8c."""
+    pub = X25519PrivateKey.generate().public_key().public_bytes_raw()
+    nonce, models = b"n" * 32, []
+    kw = {"nonce": nonce, "policy": POLICY, "jwks": lambda: nvidia["jwks"], "chains": fake_amd["chains"]}
+    ev = evidence(fake_amd, nvidia, nonce, pub, models)
+    mine, other = ev["gpu"]["tokens"], nvidia["tokens"]("ab" * 32)
+    assert attest.verify_evidence(ev, **kw)["gpu"]["gpus"]
+
+    def with_tokens(tokens):
+        return dict(ev, gpu=dict(ev["gpu"], tokens=tokens))
+
+    with pytest.raises(attest.Refused, match="not the one"):
+        attest.verify_evidence(with_tokens([mine[0], other[1]]), **kw)
+    with pytest.raises(attest.Refused, match="other GPUs"):  # a second GPU nobody vouched for
+        attest.verify_evidence(with_tokens([mine[0], {**mine[1], "GPU-1": other[1]["GPU-0"]}]), **kw)
+    with pytest.raises(attest.Refused, match="other GPUs"):  # a GPU left out of what is shown
+        attest.verify_evidence(with_tokens([mine[0], {"GPU-7": mine[1]["GPU-0"]}]), **kw)
+    want = attest.gpu_nonce(nonce, pub, models)
+    bare = nvidia["token"]({"x-nvidia-overall-att-result": True, "eat_nonce": want})
+    with pytest.raises(attest.Refused, match="other GPUs"):  # an overall token that lists nothing
+        attest.verify_evidence(with_tokens([["JWT", bare], mine[1]]), **kw)
+    # listed and digested, but made for another nonce
+    listed = {"GPU-0": ["DIGEST", ["SHA-256", hashlib.sha256(other[1]["GPU-0"].encode()).hexdigest()]]}
+    lies = nvidia["token"]({"x-nvidia-overall-att-result": True, "eat_nonce": want, "submods": listed})
+    with pytest.raises(attest.Refused, match="GPU-0: the token is not bound"):
+        attest.verify_evidence(with_tokens([["JWT", lies], other[1]]), **kw)
+
+
+def test_nvidias_own_example_binds_the_gpu_token_by_digest_and_nonce():
+    """data/nvidia-nras-example.json: the token list printed in NVIDIA's attestation guide (Hopper, one GPU; issued by
+    their staging service in October 2025). It fixes what `submods` holds: the SHA-256 of the GPU token's text."""
+    overall, per_gpu = json.loads((DATA / "nvidia-nras-example.json").read_text())["tokens"]
+    claims = [json.loads(attest._b64url(t.split(".")[1])) for t in (overall[1], per_gpu["GPU-0"])]
+    assert claims[0]["submods"] == {"GPU-0": ["DIGEST", ["SHA-256", hashlib.sha256(per_gpu["GPU-0"].encode()).hexdigest()]]}
+    assert claims[0]["eat_nonce"] == claims[1]["eat_nonce"] and len(claims[0]["eat_nonce"]) == 64
+
+
+def _places(value, path=()):
+    yield path
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, inner in items:
+        yield from _places(inner, path + (key,))
+
+
+def _put(value, path, new):
+    if not path:
+        return new
+    out = value.copy()
+    out[path[0]] = _put(out[path[0]], path[1:], new)
+    return out
+
+
+def test_malformed_evidence_is_refused_and_never_raises_anything_else(fake_amd, nvidia):
+    pub = X25519PrivateKey.generate().public_key().public_bytes_raw()
+    nonce = b"n" * 32
+    ev = evidence(fake_amd, nvidia, nonce, pub, ["sha256:aa"])
+    kw = {"nonce": nonce, "policy": POLICY, "jwks": lambda: nvidia["jwks"], "chains": fake_amd["chains"]}
+    for path in _places(ev):
+        if not path:
+            continue
+        for new in (None, 1, -1, 1.5, True, "", "x", "AAAA", "a.b.c", "e30.e30.AAAA", "W10.W10.AAAA", [], [1], {}, {"a": 1}, "A" * 5000):
+            with pytest.raises(ValueError):  # Refused is one
+                attest.verify_evidence(_put(ev, path, new), **kw)
 
 
 def test_the_vcek_can_come_from_the_extended_report_table(fake_amd):

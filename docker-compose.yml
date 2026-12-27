@@ -30,6 +30,7 @@ services:
       DYNAMIS_PROVIDER_IDS_FILE: /app/config/provider-ids
       DYNAMIS_SESSION_API_KEY: ${DYNAMIS_SESSION_API_KEY:-}
       DYNAMIS_SESSION_MAX_MINUTES: ${DYNAMIS_SESSION_MAX_MINUTES:-30}
+      DYNAMIS_MAX_TARIFF_USD_PER_M_OUT: ${DYNAMIS_MAX_TARIFF_USD_PER_M_OUT:-20}
       # Our models on providers' GPUs (private.py) and the key broker for confidential providers (attest.py).
       DYNAMIS_STORE_URL: http://store:8742
       DYNAMIS_STORE_PUBLIC_KEY: ${DYNAMIS_STORE_PUBLIC_KEY:-}      # GET /store/v1/key once the store has started

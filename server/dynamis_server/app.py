@@ -60,6 +60,17 @@ def buyer_price(provider_price: float) -> float:
     return round(float(provider_price) / (1 - FEE_BPS / 10_000), 6)
 
 
+def _max_tariff() -> float:
+    """The highest price per million output tokens a provider may ask in paid chat (DYNAMIS_MAX_TARIFF_USD_PER_M_OUT,
+    20 by default): a tariff above it is never quoted. A value that is not a positive number means the default."""
+    try:
+        value = float(os.environ.get("DYNAMIS_MAX_TARIFF_USD_PER_M_OUT", "20"))
+    except ValueError:
+        return 20.0
+    return value if math.isfinite(value) and value > 0 else 20.0
+
+
+MAX_TARIFF_USD_PER_M_OUT = _max_tariff()
 SESSION_MAX_MINUTES = int(os.environ.get("DYNAMIS_SESSION_MAX_MINUTES", "30"))
 SESSION_CLAIM_SECONDS = 300
 MAX_INFLIGHT = int(os.environ.get("DYNAMIS_MAX_INFLIGHT", "16"))
@@ -418,20 +429,26 @@ async def provider(pid: str, request: Request) -> dict[str, Any]:
 
 def _spec(m: dict[str, Any]) -> ModelSpec | None:
     try:
-        return ModelSpec(id=str(m["id"]), params_b=float(m.get("paramsB") or 0), layers=int(m["layers"]),
+        spec = ModelSpec(id=str(m["id"]), params_b=float(m.get("paramsB") or 0), layers=int(m["layers"]),
                          kv_heads=int(m["kvHeads"]), head_dim=int(m["headDim"]),
                          file_gb=float(m["fileGb"]) if m.get("fileGb") else None)
     except (KeyError, TypeError, ValueError):
         return None
+    # A model with no size cannot be matched to a card: its weights would be 0 GB, and one such model announced
+    # by one provider made /v1/match answer 500 for everyone.
+    size = spec.file_gb if spec.file_gb is not None else spec.params_b
+    return spec if math.isfinite(size) and size > 0 else None
 
 
 def _card(p: Provider) -> tuple[float, float] | None:
     g = p.state.get("gpu") or {}
     try:
         free = float(g.get("vramFreeGb", g.get("vramTotalGb", 0)))
-        return free, float(g["bandwidthGbs"])
+        bandwidth = float(g["bandwidthGbs"])
     except (KeyError, TypeError, ValueError):
         return None
+    # Bandwidth 0 is the schema's default for "not measured": no card to estimate a speed on.
+    return (free, bandwidth) if math.isfinite(bandwidth) and bandwidth > 0 and math.isfinite(free) else None
 
 
 def _models_known() -> dict[str, dict[str, Any]]:
@@ -590,9 +607,17 @@ async def tunnel(ws: WebSocket) -> None:
                 limit = MAX_CHUNK if kind == "chunk" else MAX_ANSWER
                 key = "data" if kind == "chunk" else "body"
                 encoded = msg.get(key, "")
-                if not isinstance(encoded, str) or len(encoded) > 4 * ((limit + 2) // 3) or q.full():
+                if not isinstance(encoded, str) or len(encoded) > 4 * ((limit + 2) // 3):
                     await ws.close(code=1009)
                     return
+                if q.full():
+                    # The buyer of this one request is not reading. Closing the tunnel here failed every other
+                    # request in flight on this provider, paid ones included. Only this request ends: its
+                    # reader finds an error after the frames it has, and the agent is told to stop.
+                    q.get_nowait()
+                    q.put_nowait({"type": "error", "error": "the buyer stopped reading"})
+                    await _cancel(p, str(msg.get("rid")))
+                    continue
                 q.put_nowait(msg)
             elif kind == "ping":
                 await ws.send_json({"type": "pong"})
@@ -790,6 +815,12 @@ async def _forward(p: Provider, method: str, path: str, headers: dict[str, str],
             await _cancel(p, rid)
 
 
+def _not_for_sale(p: Provider) -> set[str]:
+    """Ids of the store models on this provider that the operator did not clear for sale outside (internal, blocked)."""
+    return {str(m.get("id")) for m in p.state.get("models", [])
+            if m.get("storeModel") and not governance.sale_allowed(m["storeModel"])}
+
+
 @app.api_route("/p/{pid}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
 async def relay(pid: str, path: str, request: Request):
     p = hub.providers.get(pid)
@@ -798,9 +829,11 @@ async def relay(pid: str, path: str, request: Request):
     if p.reserved():
         return JSONResponse({"error": "provider_reserved", "detail": "this GPU is rented for a session right now"}, status_code=423, headers={"Retry-After": str(int(p.reserved_until - time.time()))})
     if path in ("", ".well-known/ai-market.json"):
+        held = _not_for_sale(p)
         return JSONResponse({
             "name": p.name, "provider": p.id, "agent": f"dynamis-agent/{p.state.get('agent', 'unknown')}",
-            "endpoints": sorted(INFERENCE_PATHS), "models": p.state.get("models", []), "pilot": PILOT,
+            "endpoints": sorted(INFERENCE_PATHS), "pilot": PILOT,
+            "models": [m for m in p.state.get("models", []) if str(m.get("id")) not in held],
             "privacy": private.privacy_view(p), "note": private.PRIVACY_NOTE[private.tier(p)],
         }, headers={**RELAY_HEADERS, "x-dynamis-provider": p.id})
     owner = (request.method == "POST" and f"/{path}" in INFERENCE_PATHS - {"/v1/models"}
@@ -811,7 +844,19 @@ async def relay(pid: str, path: str, request: Request):
     if not owner and not metadata and inference_policy(pid)[1] != "public":
         raise HTTPException(403, "This provider does not allow this kind of access")
     query = f"?{request.url.query}" if request.url.query else ""
-    return await _forward(p, request.method, "/" + path + query, dict(request.headers), await request_body(request),
+    raw = await request_body(request)
+    held = _not_for_sale(p)
+    if held and not owner and not metadata:
+        # "Internal" was enforced only where the market picks a provider. This door names the provider itself, so
+        # a model the operator did not clear for sale answered here to anyone who knew the provider's address.
+        try:
+            asked = json.loads(raw or b"{}").get("model")
+        except (ValueError, AttributeError):
+            asked = None
+        if not isinstance(asked, str) or asked in held:
+            raise HTTPException(403, "This provider holds a model that serves this hub only: name another of its "
+                                     "models in the request")
+    return await _forward(p, request.method, "/" + path + query, dict(request.headers), raw,
                           request, audience="owner" if owner else "public")
 
 
@@ -1032,6 +1077,11 @@ async def market_sealed(request: Request):
     if not p or not p.online() or not routable(p.id) or (not owner and inference_policy(p.id)[1] != "public"):
         return JSONResponse({"error": "provider_offline", "detail": "the provider this request is sealed to is not "
                                                                     "available; fetch /v1/seal/keys and seal again"}, status_code=503)
+    if not owner and _not_for_sale(p):
+        # The relay cannot read which model a sealed request asks for, so a provider that holds a model serving
+        # this hub only takes sealed requests from the operator alone.
+        raise HTTPException(403, "This provider holds a model that serves this hub only; sealed requests to it "
+                                 "are open to the operator")
     if (p.state.get("seal") or {}).get("kid") != env.get("kid"):
         return JSONResponse({"error": "stale_seal_key", "detail": "the provider has another seal key now"}, status_code=409)
     if p.reserved() or p.state.get("status") == "paused":
@@ -1122,27 +1172,35 @@ def _paid_quote(body: dict, *, provider_id: str | None = None, max_rate: int | N
     if privacy not in ("any", "confidential"):
         raise HTTPException(400, 'privacy must be "any" or "confidential"')
     confidential = privacy == "confidential"
-    wanted = None if model == "any" else model  # "any": the soonest loaded chat model of a market provider
+    wanted = None if model == "any" else model  # "any": the cheapest loaded chat model of a market provider
+    # Among the providers that can start now, the cheapest one is quoted; equal prices go to the one that finishes
+    # first. The order used to be finish time alone, and every part of it (speed, load) is the provider's own
+    # report: one that declared the top speed and a tariff of 50 USD per million tokens was first for every paid
+    # request, and a buyer who sent no ceiling learned the price from the receipt.
+    best: dict | None = None
     for _, wait, _, provider, model_id in _ranked(wanted, "chat", body, confidential=confidential):
         if (wait > 0 or not routable(provider.id) or not provider.state.get("wallet")
                 or (provider_id is not None and provider.id != provider_id)):
             continue
         tariff = next((t for t in provider.state.get("tariffs", [])
                        if t.get("capability") == "gpu.chat@v1" and t.get("unit") == "per_m_out" and t.get("price", 0) > 0), None)
-        if tariff is not None:
-            publisher = _model_publisher(provider.id, model_id)
-            royalty = Decimal(str(publisher["royaltyUsdPerMOut"])) if publisher else Decimal(0)
-            price = Decimal(str(tariff["price"])) + royalty
-            rate = int(Decimal(str(buyer_price(float(price)))) * 1_000_000)
-            if rate > 0 and (max_rate is None or rate <= max_rate):
-                own = int(Decimal(str(tariff["price"])) * 1_000_000)
-                quote = {"provider": provider.id, "model": model_id, "rate_micro_usd": rate,
-                         "provider_rate_micro_usd": min(own, rate), "max_tokens": limit,
-                         "wallet": provider.state["wallet"]}
-                if publisher:
-                    quote |= {"publisher_wallet": publisher["wallet"],
-                              "publisher_rate_micro_usd": min(int(royalty * 1_000_000), rate - quote["provider_rate_micro_usd"])}
-                return quote | ({"privacy": "confidential"} if confidential else {})
+        if tariff is None or float(tariff["price"]) > MAX_TARIFF_USD_PER_M_OUT:
+            continue  # no tariff, or one above what the operator lets a provider ask
+        publisher = _model_publisher(provider.id, model_id)
+        royalty = Decimal(str(publisher["royaltyUsdPerMOut"])) if publisher else Decimal(0)
+        price = Decimal(str(tariff["price"])) + royalty
+        rate = int(Decimal(str(buyer_price(float(price)))) * 1_000_000)
+        if rate > 0 and (max_rate is None or rate <= max_rate) and (best is None or rate < best["rate_micro_usd"]):
+            own = int(Decimal(str(tariff["price"])) * 1_000_000)
+            quote = {"provider": provider.id, "model": model_id, "rate_micro_usd": rate,
+                     "provider_rate_micro_usd": min(own, rate), "max_tokens": limit,
+                     "wallet": provider.state["wallet"]}
+            if publisher:
+                quote |= {"publisher_wallet": publisher["wallet"],
+                          "publisher_rate_micro_usd": min(int(royalty * 1_000_000), rate - quote["provider_rate_micro_usd"])}
+            best = quote | ({"privacy": "confidential"} if confidential else {})
+    if best is not None:
+        return best
     if confidential:
         raise HTTPException(503, "no attested confidential provider offers this model now; nothing was sent")
     raise HTTPException(503, "no ready paid provider offers this model")

@@ -144,10 +144,18 @@ class Store:
         with self.lock:
             (self.root / "models" / f"{model_id}.json").unlink(missing_ok=True)
             (self.root / "keys" / "models" / f"{model_id}.key").unlink(missing_ok=True)
-            used = {f.get("cipherSha256") or f["sha256"] for d in self.models() for f in d["manifest"]["files"]}
-            for b in (self.root / "blobs").iterdir():
-                if b.is_file() and b.name not in used:
-                    b.unlink()
+            # A pull saves its manifest only at the end, so while one runs its finished blobs and the file being
+            # written belong to no saved model: collecting "unused" blobs then removed them, and the download
+            # failed after the whole transfer. The collection waits for the next delete after the pull.
+            if not self.pull_lock.acquire(blocking=False):
+                return
+            try:
+                used = {f.get("cipherSha256") or f["sha256"] for d in self.models() for f in d["manifest"]["files"]}
+                for b in (self.root / "blobs").iterdir():
+                    if b.is_file() and not b.name.startswith(".") and b.name not in used:
+                        b.unlink()
+            finally:
+                self.pull_lock.release()
 
     # ── tokens ──
     def token(self, model_id: str, provider: str, ttl: int) -> str:
