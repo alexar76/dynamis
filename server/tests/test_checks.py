@@ -1,12 +1,13 @@
 """Probation enrollment and spot checks: a stranger is listed at once but serves buyers only after verified checks."""
 import asyncio
+import sys
 from contextlib import ExitStack
 
 import pytest
 from fastapi.testclient import TestClient
 
 from dynamis_server import app as server
-from dynamis_server import checks
+from dynamis_server import checks, governance, peers
 from dynamis_server.app import app
 from tests.test_server import LAPTOP, connect
 
@@ -110,11 +111,43 @@ def test_probation_slots_are_bounded_per_address_and_overall(monkeypatch):
         assert len(server.hub.providers) == 3
 
 
-def test_forwarded_for_counts_only_from_our_proxy():
+def test_forwarded_for_counts_only_from_our_proxy(monkeypatch):
     class WS:
         def __init__(self, peer, xff):
             self.client = type("C", (), {"host": peer})()
             self.headers = {"x-forwarded-for": xff}
 
+    monkeypatch.setattr(peers, "TRUSTED_PROXIES", peers.parse_trusted_proxies("172.18.0.1"))
     assert server._tunnel_source(WS("172.18.0.1", "6.6.6.6, 203.0.113.9")) == "203.0.113.9"
+    # a neighbour container: neither a fresh probation slot nor an address from the admin list
+    assert server._tunnel_source(WS("172.18.0.7", "203.0.113.9")) == "172.18.0.7"
+    assert governance.client_ip(WS("172.18.0.7", "203.0.113.9")) == "172.18.0.7"
+    assert governance.client_ip(WS("172.18.0.1", "6.6.6.6, 203.0.113.9")) == "203.0.113.9"
     assert server._tunnel_source(WS("198.51.100.7", "203.0.113.9")) == "198.51.100.7"
+
+_ROUTES = (
+    "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+    "eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+    "eth0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+)
+
+
+@pytest.mark.skipif(sys.byteorder != "little", reason="/proc/net/route is in host byte order")
+def test_gateway_is_one_address_and_a_neighbour_is_not_it(tmp_path, monkeypatch):
+    table = tmp_path / "route"
+    table.write_text(_ROUTES)
+    gateway = peers.default_gateway(str(table))
+    monkeypatch.setattr(peers, "default_gateway", lambda: gateway)
+    nets = peers.parse_trusted_proxies("127.0.0.0/8,::1/128,gateway")
+    assert [str(n) for n in nets] == ["127.0.0.0/8", "::1/128", "172.18.0.1/32"]
+    monkeypatch.setattr(peers, "TRUSTED_PROXIES", nets)
+    assert peers.trusted_proxy("172.18.0.1") and not peers.trusted_proxy("172.18.0.7")
+
+
+def test_a_wrong_proxy_setting_stops_the_start(tmp_path):
+    (tmp_path / "route").write_text(_ROUTES.splitlines(keepends=True)[0])
+    for path in (tmp_path / "route", tmp_path / "missing"):
+        with pytest.raises(ValueError):
+            peers.default_gateway(str(path))
+    with pytest.raises(ValueError):
+        peers.parse_trusted_proxies("172.18.0.1, nginx")

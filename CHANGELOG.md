@@ -4,6 +4,12 @@ All notable changes to DYNAMIS. The pilot follows `main`; versions below are tho
 
 ## Unreleased
 
+- Relay: `X-Forwarded-For` counts only from named proxies. The default trusted Docker's whole `172.16.0.0/12` pool, so a
+  neighbour container could write its own address, which decides the probation limit per source and the admin networks.
+  The default is now loopback; `docker-compose.yml` adds the word `gateway`, the one address a proxy on the Docker host
+  has inside the container. If you run the relay in Docker with your own compose file, set
+  `DYNAMIS_TRUSTED_PROXIES=127.0.0.0/8,::1/128,gateway`, or every provider will share the proxy's address. A setting that
+  cannot be read stops the start.
 - Relay, attestation: every GPU token must be the one NVIDIA's overall result covers (its SHA-256 is listed there under
   `submods`) and must carry our nonce itself. Only the overall token's nonce was compared, so a good GPU token from
   somebody else's attestation passed beside it. Malformed evidence is always refused: some of it raised an error that

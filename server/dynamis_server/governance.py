@@ -20,6 +20,8 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from .peers import trusted_proxy
+
 _lock = threading.Lock()
 DECISIONS = ("sell", "internal", "blocked")
 PRESETS = {
@@ -59,13 +61,7 @@ def _write(name: str, data: Any, mode: int = 0o600) -> None:
 def client_ip(request: Request) -> str:
     """The caller's address: X-Forwarded-For's last hop only when the socket peer is one of our proxies."""
     peer = request.client.host if request.client else "-"
-    nets = [n.strip() for n in os.environ.get("DYNAMIS_TRUSTED_PROXIES", "127.0.0.0/8,::1/128,172.16.0.0/12").split(",")
-            if n.strip()]
-    try:
-        trusted = any(ipaddress.ip_address(peer) in ipaddress.ip_network(n, strict=False) for n in nets)
-    except ValueError:
-        trusted = False
-    if not trusted:
+    if not trusted_proxy(peer):
         return peer
     hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     return hops[-1] if hops else peer

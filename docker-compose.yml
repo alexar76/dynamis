@@ -19,6 +19,9 @@ services:
       DYNAMIS_MODELMARKET_SIGNER_PUBKEY: ${DYNAMIS_MODELMARKET_SIGNER_PUBKEY:-}
       # The hub's ML-DSA-65 key: once set, billing requests must carry BOTH halves of its hybrid signature.
       DYNAMIS_MODELMARKET_SIGNER_PQ_PUBKEY: ${DYNAMIS_MODELMARKET_SIGNER_PQ_PUBKEY:-}
+      # Whose X-Forwarded-For counts: a proxy on this host arrives as the container's default gateway, one address. A proxy
+      # in a container of its own needs its address here. Never a whole network: every neighbour could forge its address.
+      DYNAMIS_TRUSTED_PROXIES: ${DYNAMIS_TRUSTED_PROXIES:-127.0.0.0/8,::1/128,gateway}
       # "probation": any provider may connect; buyers reach it after 3 passed spot checks (checks.py).
       DYNAMIS_ENROLLMENT: ${DYNAMIS_ENROLLMENT:-}
       DYNAMIS_CHECKS_FILE: /app/operator/checks.json

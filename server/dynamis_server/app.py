@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import ipaddress
 import json
 import math
 import os
@@ -36,6 +35,7 @@ from . import billing, checks, governance, hybrid, private, revocation
 from . import seal as sealing
 from .fit import ModelSpec, best_fit, combined
 from .protocol import Load, SessionRequest, State
+from .peers import trusted_proxy
 from .operator import inference_policy, operator_router, trusted_inference_allowed
 from .earnings import router as earnings_router
 from .site import router as site_router
@@ -105,23 +105,11 @@ PROBATION_MAX = int(os.environ.get("DYNAMIS_PROBATION_MAX", "12"))
 PROBATION_PER_SOURCE = int(os.environ.get("DYNAMIS_PROBATION_PER_SOURCE", "2"))
 
 
-def _trusted_proxy(peer: str) -> bool:
-    """Our nginx reaches the relay through the published loopback port, so the socket peer is loopback or the
-    Docker bridge gateway. DYNAMIS_TRUSTED_PROXIES (comma-separated networks) overrides that default."""
-    nets = [n.strip() for n in os.environ.get("DYNAMIS_TRUSTED_PROXIES", "127.0.0.0/8,::1/128,172.16.0.0/12").split(",")
-            if n.strip()]
-    try:
-        ip = ipaddress.ip_address(peer)
-        return any(ip in ipaddress.ip_network(n, strict=False) for n in nets)
-    except ValueError:
-        return False
-
-
 def _tunnel_source(ws: WebSocket) -> str:
     """The provider's address. X-Forwarded-For counts only when the socket peer is our proxy, and then only its
     last hop (the one nginx appended; earlier hops are the client's own claim)."""
     peer = ws.client.host if ws.client else "-"
-    if not _trusted_proxy(peer):
+    if not trusted_proxy(peer):
         return peer
     hops = [h.strip() for h in ws.headers.get("x-forwarded-for", "").split(",") if h.strip()]
     return hops[-1] if hops else peer
